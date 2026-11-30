@@ -30,10 +30,9 @@ cudaError_t launch_w4a16_gemv(
 - **Zero external dependencies:** ONLY `#include "kernels.cuh"`, `<cuda_fp16.h>`, `<cuda_runtime.h>`, `<cstddef>`, `<cstdint>`. NO cuBLAS/cuDNN/Thrust/PyTorch.
 
 ## High-Impact Ada Lovelace (`sm_89`) Optimization Priorities
-1. **128-bit Vectorized Weight Loads (`uint4`) + Cache Streaming:** Load 4 `uint32` words (32 INT4 weights) per transaction via `uint4` (`__ldg` or `ld.global.cs` streaming hint for weights so huge weight matrices do not evict hot activations or steering basis `U_l` from the 48 MB L2!).
-2. **Higher SM Concurrency (58 SMs):** Use 16-thread half-warps or 8 warps/block (256 threads) so small `out_features = 512` (`k_proj`, `v_proj`) and `3584` (`q_proj`, `o_proj`, `down_proj`) saturate all 58 SMs cleanly.
-3. **Group-Aligned Scale/ZP Reuse:** With `group_size = 128` (`16 uint32` words = `4 uint4` vectors), load `scales[g]` and `zeros[g]` once per 128-element group rather than per `uint32` word.
-4. **Zero Register Spills & Strict FP32 Accumulation:** Keep `0 bytes spill stores/loads` and accumulate dot products in `float` (`fmaf`) to guarantee `max_abs_err < 1e-2` and 0% Top-1 greedy token flip rate.
+1. **Zero-Barrier 128-bit `uint4` `x` Loads + 2–4 Output Rows per Warp:** Do NOT use `__shared__` memory barriers for `x` (48 MB L2 keeps `x` permanently hot!). Load 8 FP16 activations via a single `uint4` `__ldg` load and reuse `x` + `sum_x` across 2–4 rows per warp while issuing 4 independent coalesced `uint32` weight loads in flight.
+2. **Zero-Point Factoring (`sum_x`) + IEEE-754 `0x64006400u` Magic-Bias Nibble Unpack:** Eliminate 8 `FSUB`s and 8 `I2F`s per `uint32` word while keeping strict FP32 `fmaf` accumulation (`max_abs_err < 1e-2`, 0% Top-1 flip rate).
+3. **Higher SM Concurrency (58 SMs):** Use 4–8 warps/block (`128–256` threads) and `#pragma unroll 2` to saturate all 58 SMs cleanly with `0` register spills.
 
 ## Output Format
 Return ONLY the complete, self-contained, drop-in `engine/kernels/w4a16_gemv.cu` file inside a single ````cuda` code block.

@@ -27,11 +27,11 @@ def test_prompts_and_builtin_mutations() -> None:
         assert "300 GB/s" in text, f"{arch} prompt missing HBM roofline"
 
     muts = ek.get_builtin_mutations(include_drift_probe=True)
-    assert len(muts) == 4
+    assert len(muts) == 5
     for name, code in muts:
         ok, err = ek.static_safety_check(code)
         assert ok, f"builtin mutation '{name}' failed static safety: {err}"
-    print("[PASS] Prompts (sm_75, sm_89) & 4 builtin CUDA mutations passed static safety")
+    print("[PASS] Prompts (sm_75, sm_89) & 5 builtin CUDA mutations passed static safety")
 
 
 def test_extract_and_sanitizer() -> None:

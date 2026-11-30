@@ -15,18 +15,19 @@
 - **NEVER `return` early (`if (row >= out_features) return;`) BEFORE `__syncthreads()`!** Every thread in the block MUST execute every `__syncthreads()` (guard only the row compute/write with `if (row < out_features)` AFTER shared-memory loads and barriers). Violating this causes a permanent GPU deadlock.
 
 ## Measured Pitfalls to Avoid on Tesla T4 (`sm_75`)
-- **DO NOT use naive lane-strided `uint4` loads (`u4_idx = lane_id; u4_idx += 32`) with inline `x_h2[u4_idx*16 + 0..15]` reads!** That regressed to **`56–89 GB/s` (`42–67 ms`)** on T4 because:
-  1. Adjacent lanes read `x` at 64-byte stride (uncoalesced L1 amplification).
-  2. For `K = 3584`, `num_u4 = 112` = 3.5 warps, leaving 16 lanes idle on the tail iteration.
+- **DO NOT use `__shared__` memory caching of `x` with `__syncthreads()`!** On T4, `x` (`7 KB` for `K=3584`) ALREADY stays hot in L1/L2 cache; cooperative `__shared__` loads + `__syncthreads()` across 38,000 blocks regressed throughput from `121 GB/s` down to **`73–82 GB/s`** across 9 trials.
+- **DO NOT use naive lane-strided `uint4` weight loads (`u4_idx = lane_id; u4_idx += 32`) with inline `x_h2[u4_idx*16 + 0..15]` reads!** That regressed to **`56–89 GB/s`** due to 64-byte strided `x` loads and warp-tail idle lanes on `K=3584` (`num_u4 = 112`).
 - **DO NOT accumulate dot products in FP16 (`__hfma2`):** That triggered `max_abs_err = 0.02768 > 0.01` and failed Stage 2. Always accumulate in `float` (`fmaf`).
 
-## High-Payoff Turing (`sm_75`) Optimization Strategies
-1. **Factor Out Zero-Point (`sum_x` ALU Reduction):**
-   - `sum_{i=0..7} (q_i - zp) * x_i = sum_{i=0..7} (q_i * x_i) - zp * sum_{i=0..7} x_i`. This eliminates **8 `FSUB` instructions per `uint32` word** (1 `fmaf(-zp, sum_x, dot_qx)` instead of 8 subtracts)!
-2. **Shared-Memory Activation Tiling (`__shared__ __half s_x[2048]` = 4 KB):**
-   - Tile `x` in `2048`-element FP16 chunks (`4 KB` shared memory -> keeps 100% occupancy on Turing's 64 KB SM smem for BOTH `K = 3584` and `K = 18944`!). Load each tile ONCE per block with coalesced `uint4`/`float4` loads, `__syncthreads()`, and reuse across **8–16 rows per block**.
-3. **8-Thread or 16-Thread Sub-Warp Group Alignment (Read `scale`/`zp` ONCE per 128-element group):**
-   - With `8` threads per row and coalesced `uint2` (64-bit) loads (`8 threads × 16 weights = 128 elements = 1 exact group`), or `16` threads per row with `uint32` loads (`16 threads × 8 weights = 128 elements`), each sub-warp reads `scales[g]` and `zeros[g]` **ONCE per group** with zero division and 100% coalesced 64 B / 128 B weight transactions!
+## High-Payoff Zero-Barrier Turing (`sm_75`) Optimization Strategies
+1. **Single 128-bit `uint4` Load for `x` (ZERO `__shared__` / ZERO `__syncthreads()`):**
+   - For each `w_idx = lane_id; w_idx < (in_features >> 3); w_idx += 32`, 8 FP16 activations = `16 bytes` = **ONE `uint4` `__ldg` load** (`const uint4 xv = __ldg(reinterpret_cast<const uint4*>(x) + w_idx)`). Cuts `x` load instructions by 4× with 100% coalesced L1 access.
+2. **2–4 Output Rows per Warp (4× HBM Memory-Level Parallelism + 4× Less `x` Traffic):**
+   - Share that single `uint4` `x` load, `float2` unpack, and `sum_x` across **2 or 4 output rows per warp** in registers, issuing 4 independent coalesced `uint32` weight loads (`__ldg(rq[r] + w_idx)`) simultaneously to hide Turing's ~400-cycle HBM latency.
+3. **Zero-Point Factoring (`sum_x` ALU Reduction):**
+   - `sum_{i=0..7} (q_i - zp) * x_i = sum_{i=0..7} (q_i * x_i) - zp * sum_{i=0..7} x_i`. Eliminates **8 `FSUB`s per `uint32` word** (1 `fmaf(-zp, sum_x, dot_qx)` instead of 8 subtracts).
+4. **IEEE-754 Binary16 `0x64006400u` Magic-Bias Fast Nibble Unpack:**
+   - For 2 nibbles: `uint32_t p = 0x64006400u | (w & 0x000Fu) | ((w & 0x00F0u) << 12); float2 q = __half22float2(__hsub2(*reinterpret_cast<const __half2*>(&p), __float2half2_rn(1024.0f)));` — extracts exact `[0..15]` with **zero `I2F` instructions** while keeping strict FP32 `fmaf` accumulation!
 
 ## Immutable ABI & Data Layout (`engine/include/kernels.cuh`)
 You MUST keep the exact namespace and function signature:

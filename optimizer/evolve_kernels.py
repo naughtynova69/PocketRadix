@@ -1002,11 +1002,193 @@ cudaError_t launch_w4a16_gemv(
 '''
 
 
+def _make_vec_x128_kernel(
+    rows_per_warp: int,
+    warps_per_block: int,
+    use_magic_unpack: bool,
+    unroll_k: int = 1,
+) -> str:
+    """Generate a zero-barrier, 100%-coalesced W4A16 GEMV kernel with 128-bit uint4 x loads + sum_x factoring."""
+    if use_magic_unpack:
+        dot_fn = r'''
+__device__ __forceinline__ float dot_qx_word(
+    uint32_t word,
+    float2 x01, float2 x23, float2 x45, float2 x67
+) {
+    // IEEE-754 binary16 magic-bias unpack: 0x6400 == 1024.0h (LSB step == 1.0)
+    // Extracts 8 unsigned 4-bit nibbles [0..15] with ZERO I2F conversions!
+    const __half2 bias_h2 = __float2half2_rn(1024.0f);
+    const uint32_t p01 = 0x64006400u | (word & 0x000Fu) | ((word & 0x00F0u) << 12);
+    const uint32_t p23 = 0x64006400u | ((word >> 8) & 0x000Fu) | (((word >> 8) & 0x00F0u) << 12);
+    const uint32_t p45 = 0x64006400u | ((word >> 16) & 0x000Fu) | (((word >> 16) & 0x00F0u) << 12);
+    const uint32_t p67 = 0x64006400u | ((word >> 24) & 0x000Fu) | (((word >> 24) & 0x00F0u) << 12);
+
+    const float2 q01 = __half22float2(__hsub2(*reinterpret_cast<const __half2*>(&p01), bias_h2));
+    const float2 q23 = __half22float2(__hsub2(*reinterpret_cast<const __half2*>(&p23), bias_h2));
+    const float2 q45 = __half22float2(__hsub2(*reinterpret_cast<const __half2*>(&p45), bias_h2));
+    const float2 q67 = __half22float2(__hsub2(*reinterpret_cast<const __half2*>(&p67), bias_h2));
+
+    float d0 = fmaf(q01.x, x01.x, q01.y * x01.y);
+    float d1 = fmaf(q23.x, x23.x, q23.y * x23.y);
+    float d2 = fmaf(q45.x, x45.x, q45.y * x45.y);
+    float d3 = fmaf(q67.x, x67.x, q67.y * x67.y);
+    return (d0 + d1) + (d2 + d3);
+}'''
+    else:
+        dot_fn = r'''
+__device__ __forceinline__ float dot_qx_word(
+    uint32_t word,
+    float2 x01, float2 x23, float2 x45, float2 x67
+) {
+    float d0 = fmaf(static_cast<float>((word >>  0) & 0xFu), x01.x, static_cast<float>((word >>  4) & 0xFu) * x01.y);
+    float d1 = fmaf(static_cast<float>((word >>  8) & 0xFu), x23.x, static_cast<float>((word >> 12) & 0xFu) * x23.y);
+    float d2 = fmaf(static_cast<float>((word >> 16) & 0xFu), x45.x, static_cast<float>((word >> 20) & 0xFu) * x45.y);
+    float d3 = fmaf(static_cast<float>((word >> 24) & 0xFu), x67.x, static_cast<float>((word >> 28) & 0xFu) * x67.y);
+    return (d0 + d1) + (d2 + d3);
+}'''
+
+    unroll_pragma = f"#pragma unroll {unroll_k}" if unroll_k > 1 else ""
+    return f'''#include "kernels.cuh"
+
+#include <cuda_fp16.h>
+#include <cuda_runtime.h>
+#include <cstddef>
+#include <cstdint>
+
+namespace q4steer {{
+namespace {{
+
+constexpr int kWarpSize      = 32;
+constexpr int kWarpsPerBlock = {warps_per_block};
+constexpr int kRowsPerWarp   = {rows_per_warp};
+constexpr int kRowsPerBlock  = kWarpsPerBlock * kRowsPerWarp;
+constexpr int kBlockSize     = kWarpsPerBlock * kWarpSize;
+
+__device__ __forceinline__ float warp_reduce_sum(float val) {{
+    #pragma unroll
+    for (int offset = kWarpSize >> 1; offset > 0; offset >>= 1) {{
+        val += __shfl_down_sync(0xffffffffu, val, offset);
+    }}
+    return val;
+}}
+{dot_fn}
+
+template <int kStaticGroupSize>
+__global__ void w4a16_gemv_vecx128_kernel(
+    const uint32_t* __restrict__ qweight,
+    const __half*   __restrict__ scales,
+    const __half*   __restrict__ zeros,
+    const __half*   __restrict__ bias,
+    const __half*   __restrict__ x,
+    __half*         __restrict__ y,
+    int                          out_features,
+    int                          in_features,
+    int                          group_size
+) {{
+    const int warp_id  = threadIdx.x >> 5;
+    const int lane_id  = threadIdx.x & 31;
+    const int row_base = blockIdx.x * kRowsPerBlock + warp_id * kRowsPerWarp;
+    if (row_base >= out_features) return;
+
+    const int num_words       = in_features >> 3;
+    const int words_per_group = (kStaticGroupSize > 0) ? (kStaticGroupSize >> 3) : (group_size >> 3);
+    const int num_groups      = (kStaticGroupSize > 0) ? (in_features / kStaticGroupSize) : (in_features / group_size);
+
+    const uint4* x_u4 = reinterpret_cast<const uint4*>(x);
+
+    const uint32_t* rq[kRowsPerWarp];
+    const __half*   rs[kRowsPerWarp];
+    const __half*   rz[kRowsPerWarp];
+    float acc[kRowsPerWarp];
+
+    #pragma unroll
+    for (int r = 0; r < kRowsPerWarp; ++r) {{
+        const int row = (row_base + r < out_features) ? (row_base + r) : (out_features - 1);
+        rq[r] = qweight + static_cast<size_t>(row) * static_cast<size_t>(num_words);
+        rs[r] = scales  + static_cast<size_t>(row) * static_cast<size_t>(num_groups);
+        rz[r] = zeros   + static_cast<size_t>(row) * static_cast<size_t>(num_groups);
+        acc[r] = 0.0f;
+    }}
+
+    {unroll_pragma}
+    for (int w_idx = lane_id; w_idx < num_words; w_idx += kWarpSize) {{
+        // Single 128-bit load for 8 FP16 activations shared across all kRowsPerWarp rows
+        const uint4 xv = __ldg(x_u4 + w_idx);
+        const float2 x01 = __half22float2(*reinterpret_cast<const __half2*>(&xv.x));
+        const float2 x23 = __half22float2(*reinterpret_cast<const __half2*>(&xv.y));
+        const float2 x45 = __half22float2(*reinterpret_cast<const __half2*>(&xv.z));
+        const float2 x67 = __half22float2(*reinterpret_cast<const __half2*>(&xv.w));
+        const float sum_x = (x01.x + x01.y) + (x23.x + x23.y) + (x45.x + x45.y) + (x67.x + x67.y);
+
+        const int g = (kStaticGroupSize == 128) ? (w_idx >> 4) : (w_idx / words_per_group);
+
+        // Issue all kRowsPerWarp coalesced weight loads in parallel (HBM MLP!)
+        uint32_t words[kRowsPerWarp];
+        #pragma unroll
+        for (int r = 0; r < kRowsPerWarp; ++r) {{
+            words[r] = __ldg(rq[r] + w_idx);
+        }}
+
+        #pragma unroll
+        for (int r = 0; r < kRowsPerWarp; ++r) {{
+            const float sc = __half2float(__ldg(rs[r] + g));
+            const float zp = __half2float(__ldg(rz[r] + g));
+            const float dot_qx = dot_qx_word(words[r], x01, x23, x45, x67);
+            acc[r] = fmaf(fmaf(-zp, sum_x, dot_qx), sc, acc[r]);
+        }}
+    }}
+
+    #pragma unroll
+    for (int r = 0; r < kRowsPerWarp; ++r) {{
+        acc[r] = warp_reduce_sum(acc[r]);
+        if (lane_id == 0 && (row_base + r) < out_features) {{
+            if (bias != nullptr) acc[r] += __half2float(bias[row_base + r]);
+            y[row_base + r] = __float2half(acc[r]);
+        }}
+    }}
+}}
+
+}} // namespace
+
+cudaError_t launch_w4a16_gemv(
+    const uint32_t* qweight,
+    const __half*   scales,
+    const __half*   zeros,
+    const __half*   bias,
+    const __half*   x,
+    __half*         y,
+    int             out_features,
+    int             in_features,
+    int             group_size,
+    cudaStream_t    stream
+) {{
+    if (out_features <= 0 || in_features <= 0 || group_size <= 0) return cudaErrorInvalidValue;
+    if ((in_features & 7) != 0 || (group_size & 7) != 0 || (in_features % group_size) != 0) return cudaErrorInvalidValue;
+    if (!qweight || !scales || !zeros || !x || !y) return cudaErrorInvalidValue;
+
+    const int grid = (out_features + kRowsPerBlock - 1) / kRowsPerBlock;
+    if (group_size == 128) {{
+        w4a16_gemv_vecx128_kernel<128><<<grid, kBlockSize, 0, stream>>>(
+            qweight, scales, zeros, bias, x, y, out_features, in_features, group_size
+        );
+    }} else {{
+        w4a16_gemv_vecx128_kernel<0><<<grid, kBlockSize, 0, stream>>>(
+            qweight, scales, zeros, bias, x, y, out_features, in_features, group_size
+        );
+    }}
+    return cudaGetLastError();
+}}
+
+}} // namespace q4steer
+'''
+
+
 def get_builtin_mutations(include_drift_probe: bool = False) -> list[tuple[str, str]]:
     muts = [
-        ("uint4_vec128_coalesced", MUTATION_UINT4_VEC128),
-        ("uint4_half_warp_8rows", MUTATION_UINT4_HALF_WARP_8ROWS),
-        ("uint4_2rows_per_warp", MUTATION_UINT4_2ROWS_PER_WARP),
+        ("vec_x128_2rows_sumx", _make_vec_x128_kernel(2, 4, use_magic_unpack=False, unroll_k=1)),
+        ("vec_x128_4rows_sumx", _make_vec_x128_kernel(4, 4, use_magic_unpack=False, unroll_k=1)),
+        ("vec_x128_4rows_magic_fp16", _make_vec_x128_kernel(4, 4, use_magic_unpack=True, unroll_k=1)),
+        ("vec_x128_4rows_magic_8w", _make_vec_x128_kernel(4, 8, use_magic_unpack=True, unroll_k=2)),
     ]
     if include_drift_probe:
         muts.append(("pareto_probe_fp16_accum", MUTATION_PARETO_PROBE_FP16_ACCUM))
