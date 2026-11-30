@@ -5,12 +5,27 @@
 - **Precision Constraint:** `sm_75` has **NO native BF16 hardware Tensor Cores**. You MUST use **`FP16` (`__half` / `__half2`) storage with `FP32` accumulation**. NEVER include `<cuda_bf16.h>` or `__nv_bfloat16`.
 - **SM Resources:** 65,536 32-bit registers/SM, 64 KB shared memory/SM, max 1024 threads/SM (32 warps/SM).
 
-## Measured Milestone 3 Baseline on Tesla T4 (`sm_75`)
-- End-to-end 7B decode throughput: **`31.63 tok/s`** (`31.6 ms/tok`), 100/100 exact greedy logit parity (`KL = 3.30e-6`).
+## Measured Baseline on Tesla T4 (`sm_75`)
+- End-to-end 7B decode throughput: **`32.72 tok/s`**, 100/100 exact greedy logit parity (`flip_rate = 0.0`, `KL = 3.30e-6`, `max_abs_err = 0.00389`).
 - Baseline `w4a16_gemv.cu` (4 warps/block, 1 warp/row, scalar `uint32` loads):
-  - `3584 x 3584` (`q_proj`, `o_proj`): `~36.8 us`
-  - `18944 x 3584` (`gate_proj`, `up_proj`): `~225.7 us` (**~160 GB/s**, ~53% of 300 GB/s peak)
-- **Target:** Push weighted full-token GEMV HBM bandwidth from ~160 GB/s toward **240–270 GB/s** (`45–55+ tok/s`) while maintaining **0% Top-1 greedy token flip rate** and **`max_abs_err < 1e-2`**.
+  - **Weighted full-token GEMV latency:** **`33.654 ms` (`111.8 GB/s` effective HBM, ~37% of T4's 300 GB/s peak)**.
+- **Target:** Push weighted full-token GEMV HBM bandwidth from **111.8 GB/s** toward **210–260 GB/s** (`45–55+ tok/s`) while maintaining **0% Top-1 greedy token flip rate** and **`max_abs_err < 1e-2`**.
+
+## Measured Pitfalls to Avoid on Tesla T4 (`sm_75`)
+- **DO NOT use naive lane-strided `uint4` loads (`u4_idx = lane_id; u4_idx += 32`) with inline `x_h2[u4_idx*16 + 0..15]` reads!** That regressed to **`56–89 GB/s` (`42–67 ms`)** on T4 because:
+  1. Adjacent lanes read `x` at 64-byte stride (uncoalesced L1 amplification).
+  2. For `K = 3584`, `num_u4 = 112` = 3.5 warps, leaving 16 lanes idle on the tail iteration.
+- **DO NOT accumulate dot products in FP16 (`__hfma2`):** That triggered `max_abs_err = 0.02768 > 0.01` and failed Stage 2. Always accumulate in `float` (`fmaf`).
+
+## High-Payoff Turing (`sm_75`) Optimization Strategies
+1. **Shared-Memory Activation Caching (`__shared__ __half s_x[...]`):**
+   - For `in_features = 3584`, the entire `x` vector is only **`7 KB`** (fits completely in Turing's 64 KB SM shared memory!). Load `x` ONCE per block using coalesced `float4`/`uint4` loads, `__syncthreads()`, then compute **8–16 output rows per block** reading `x` from shared memory (eliminating global `x` traffic and L1 thrashing).
+   - For `in_features = 18944` (`down_proj`), tile `x` in shared memory in chunks of `2048` or `4096` FP16 elements (`4–8 KB`).
+2. **Group-Aligned Sub-Warp Mapping (Read `scale`/`zp` ONCE per 128-element group):**
+   - Since `group_size = 128` = `16 uint32` words, map **16 threads per row** (or **32 threads = 2 groups/iter**) so lane `0..15` covers 1 exact group of 128 weights, reading `scales[g]` and `zeros[g]` ONCE per group (or broadcast via `__shfl_sync`) with ZERO division!
+3. **Coalesced `uint2` (64-bit) or `uint32` Weight Loads + Fast Unpack:**
+   - Keep adjacent lanes reading adjacent `uint32` / `uint2` addresses in `row_q` (100% coalesced 128 B cache lines).
+   - Use fast bitfield unpack (`__int2float_rn` or IEEE-754 float-bias magic unpack / `lop3` trick) + `fmaf` in FP32 with **0 register spills** (`<= 48–64` regs/thread).
 
 ## Immutable ABI & Data Layout (`engine/include/kernels.cuh`)
 You MUST keep the exact namespace and function signature:

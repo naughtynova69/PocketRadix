@@ -52,7 +52,21 @@ def test_extract_and_sanitizer() -> None:
     bad_missing = '#include "kernels.cuh"\nvoid foo() {}\n'
     ok, reason = ek.static_safety_check(bad_missing)
     assert not ok and "launch_w4a16_gemv" in reason
-    print("[PASS] CUDA fence extraction & forbidden-token static sanitizer")
+
+    # Gemini 3 multi-part response extraction (ignores thought parts)
+    mock_g3 = {
+        "candidates": [{
+            "content": {
+                "parts": [
+                    {"thought": True, "text": "internal reasoning..."},
+                    {"text": '```cuda\n#include "kernels.cuh"\nvoid launch_w4a16_gemv() {}\n```'},
+                ]
+            }
+        }]
+    }
+    extracted = ek.extract_cuda_code(ek.extract_gemini_response_text(mock_g3))
+    assert "internal reasoning" not in extracted and "launch_w4a16_gemv" in extracted
+    print("[PASS] CUDA fence extraction, Gemini 3 multi-part parser & static sanitizer")
 
 
 def test_ptxas_and_gate_parsers() -> None:

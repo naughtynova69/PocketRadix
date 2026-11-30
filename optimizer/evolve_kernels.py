@@ -227,7 +227,7 @@ def resolve_provider(provider: str, model: str | None) -> tuple[str, str]:
     """Resolve provider name and default model from CLI args + environment."""
     if provider == "auto":
         if os.environ.get("GEMINI_API_KEY"):
-            return "gemini", model or "gemini-2.5-pro"
+            return "gemini", model or "gemini-3-flash-preview"
         if os.environ.get("OPENAI_API_KEY"):
             return "openai", model or "gpt-4.1"
         if os.environ.get("OPENROUTER_API_KEY"):
@@ -241,7 +241,7 @@ def resolve_provider(provider: str, model: str | None) -> tuple[str, str]:
         )
 
     defaults = {
-        "gemini": "gemini-2.5-pro",
+        "gemini": "gemini-3-flash-preview",
         "openai": "gpt-4.1",
         "openrouter": "google/gemini-2.5-pro",
         "anthropic": "claude-sonnet-4-20250514",
@@ -249,6 +249,15 @@ def resolve_provider(provider: str, model: str | None) -> tuple[str, str]:
         "mock": "mock-cpu",
     }
     return provider, model or defaults.get(provider, "default")
+
+
+def extract_gemini_response_text(data: dict[str, Any]) -> str:
+    """Extract non-thought text from Gemini multi-part responses (e.g. Gemini 3 / 2.5 thinking models)."""
+    parts = data.get("candidates", [{}])[0].get("content", {}).get("parts", [])
+    non_thought = [p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought") and p.get("text")]
+    if non_thought:
+        return "\n".join(non_thought)
+    return "\n".join(p.get("text", "") for p in parts if isinstance(p, dict) and p.get("text"))
 
 
 def call_llm_api(
@@ -268,15 +277,33 @@ def call_llm_api(
             api_base
             or f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         )
+        gen_cfg: dict[str, Any] = {"temperature": 0.4, "maxOutputTokens": 8192}
+        if "gemini-3" in model:
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": "LOW"}
+        elif "gemini-2.5" in model:
+            gen_cfg["thinkingConfig"] = {"thinkingBudget": 1024}
+
         payload = {
             "system_instruction": {"parts": [{"text": system_prompt}]},
             "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
-            "generationConfig": {"temperature": 0.4},
+            "generationConfig": gen_cfg,
         }
-        resp = requests.post(url, json=payload, timeout=timeout_s)
-        resp.raise_for_status()
-        data = resp.json()
-        return data["candidates"][0]["content"]["parts"][0]["text"]
+        last_err: Exception | None = None
+        for attempt in range(3):
+            try:
+                resp = requests.post(url, json=payload, timeout=timeout_s)
+                if resp.status_code in (429, 503) and attempt < 2:
+                    time.sleep(3.0 * (2 ** attempt))
+                    continue
+                resp.raise_for_status()
+                return extract_gemini_response_text(resp.json())
+            except (requests.exceptions.Timeout, requests.exceptions.RequestException) as exc:
+                last_err = exc
+                if attempt < 2:
+                    time.sleep(3.0 * (2 ** attempt))
+                    continue
+                raise
+        raise RuntimeError(f"Gemini API failed after retries: {last_err}")
 
     if provider in ("openai", "openrouter"):
         key_env = "OPENROUTER_API_KEY" if provider == "openrouter" else "OPENAI_API_KEY"
@@ -1396,15 +1423,32 @@ def run_evolution(args: argparse.Namespace) -> dict[str, Any]:
                 mut_name, cand_code = mutations[it - 1]
             else:
                 sys_p, usr_p = build_evolution_prompt(args.arch, best_code, best_record, records, it)
-                raw_resp = call_llm_api(
-                    provider=provider,
-                    model=model_name,
-                    system_prompt=sys_p,
-                    user_prompt=usr_p,
-                    api_base=args.api_base,
-                )
-                cand_code = extract_cuda_code(raw_resp)
                 mut_name = f"llm_iter_{it:02d}"
+                try:
+                    raw_resp = call_llm_api(
+                        provider=provider,
+                        model=model_name,
+                        system_prompt=sys_p,
+                        user_prompt=usr_p,
+                        api_base=args.api_base,
+                    )
+                    cand_code = extract_cuda_code(raw_resp)
+                except Exception as exc:
+                    err_rec = CandidateRecord(
+                        iteration=it,
+                        arch=args.arch,
+                        provider=provider,
+                        model=model_name,
+                        mutation_name=mut_name,
+                        timestamp_unix=time.time(),
+                        reject_reason="stage0_llm_error",
+                        error_excerpt=f"{type(exc).__name__}: {str(exc)[:300]}",
+                    )
+                    records.append(err_rec)
+                    with log_path.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(asdict(err_rec)) + "\n")
+                    print(f"[iter {it:02d} | {mut_name:<24}] REJECTED (stage0_llm_error) | {err_rec.error_excerpt[:120]}")
+                    continue
 
             rec = evaluate_candidate(it, mut_name, cand_code, is_baseline=False)
             records.append(rec)
