@@ -58,10 +58,13 @@ $(BIN_DIR)/q4steer: $(ENGINE_SRCS) src/main.cpp $(HEADERS) | dirs
 $(BIN_DIR)/test_milestone3_kernels: $(ENGINE_SRCS) tests/test_milestone3_kernels.cu $(HEADERS) | dirs
 	$(NVCC) $(NVCC_FLAGS) $(ENGINE_SRCS) tests/test_milestone3_kernels.cu -o $@
 
+$(BIN_DIR)/bench_w4a16_gemv_gate: kernels/w4a16_gemv.cu tests/bench_w4a16_gemv_gate.cu include/config.h include/kernels.cuh | dirs
+	$(NVCC) $(NVCC_FLAGS) kernels/w4a16_gemv.cu tests/bench_w4a16_gemv_gate.cu -o $@
+
 bin/cpu/test_milestone3_cpu: src/loader.cpp tests/test_milestone3_cpu.cpp include/config.h include/q4steer_format.h include/tensor.h include/kv_cache.h include/model.h | dirs
 	$(CXX) $(CXX_FLAGS) -DQ4STEER_CPU_ONLY src/loader.cpp tests/test_milestone3_cpu.cpp -o $@ -lm
 
-milestone3: $(BIN_DIR)/q4steer $(BIN_DIR)/test_milestone3_kernels bin/cpu/test_milestone3_cpu
+milestone3: $(BIN_DIR)/q4steer $(BIN_DIR)/test_milestone3_kernels $(BIN_DIR)/bench_w4a16_gemv_gate bin/cpu/test_milestone3_cpu
 
 # ---- Test & Verification targets ----
 test-cpu: bin/cpu/test_fused_steer_rmsnorm_cpu bin/cpu/test_milestone3_cpu
