@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 12" width="920" height="12" role="img" aria-label="Animated circuit divider">
+  <defs>
+    <linearGradient id="pulseGrad" x1="-20%" y1="0%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#38bdf8" stop-opacity="1"/>
+      <stop offset="75%" stop-color="#10b981" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#10b981" stop-opacity="0"/>
+      <animate attributeName="x1" values="-25%;100%" dur="3.2s" repeatCount="indefinite"/>
+      <animate attributeName="x2" values="0%;125%" dur="3.2s" repeatCount="indefinite"/>
+    </linearGradient>
+    <filter id="glow" x="-10%" y="-100%" width="120%" height="300%">
+      <feGaussianBlur stdDeviation="2.2" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+  <rect x="0" y="5" width="920" height="2" rx="1" fill="#1e293b"/>
+  <rect x="0" y="4.5" width="920" height="3" rx="1.5" fill="url(#pulseGrad)" filter="url(#glow)"/>
+  <circle cx="14" cy="6" r="2.2" fill="#38bdf8" opacity="0.7"/>
+  <circle cx="906" cy="6" r="2.2" fill="#10b981" opacity="0.7"/>
+</svg>
