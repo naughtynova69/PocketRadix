@@ -24,7 +24,10 @@ __pycache__/
 .pytest_cache/
 
 # Experiment outputs (keep tracked summary plots only when explicitly added)
-results/
+results/*
+!results/figures/
+!results/figures/*.png
+!results/systems_bench_sm75.json
 outputs/
 *.jsonl
 

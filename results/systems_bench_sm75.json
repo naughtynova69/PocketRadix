@@ -1,0 +1,111 @@
+{
+  "arch": "sm_75",
+  "gpu": {
+    "gpu_name": "Tesla T4",
+    "vram_total_mb": 15360,
+    "hbm_peak_gbps": 300.0,
+    "stream_practical_gbps": 240.0
+  },
+  "model": "Qwen/Qwen2.5-Coder-7B-Instruct",
+  "q4steer_size_gib": 4.514,
+  "peak_vram_gb_est": 5.12,
+  "logit_parity_100tok": {
+    "exact_matches": 100,
+    "num_tokens": 100,
+    "flip_rate": 0.0,
+    "max_logit_err": 0.015625,
+    "mean_kl_div": 3.2965e-06
+  },
+  "fusion_microbench": {
+    "fused_k0_us": 6.328,
+    "fused_k4_us": 10.651,
+    "unfused_k4_us": 25.417,
+    "fusion_speedup": 2.39,
+    "delta_vs_k0_us_per_layer": 4.323,
+    "total_28_layers_fused_k0_us": 177.19,
+    "total_28_layers_fused_k4_us": 298.24,
+    "total_28_layers_unfused_k4_us": 711.67
+  },
+  "variants": {
+    "baseline_w4a16_m3": {
+      "decode_tok_s": 32.54,
+      "achieved_gbps": 126.0,
+      "weighted_gemv_ms": 29.845,
+      "flip_rate": 0.0
+    },
+    "hand_tuned_vec_x128_2rows": {
+      "decode_tok_s": 42.89,
+      "achieved_gbps": 162.9,
+      "weighted_gemv_ms": 23.089,
+      "flip_rate": 0.0
+    },
+    "llm_optimized_fused_k0": {
+      "decode_tok_s": 46.15,
+      "achieved_gbps": 190.1,
+      "weighted_gemv_ms": 21.67,
+      "flip_rate": 0.0
+    },
+    "llm_optimized_fused_k3_steered": {
+      "decode_tok_s": 45.88,
+      "achieved_gbps": 189.0,
+      "weighted_gemv_ms": 21.8,
+      "flip_rate": 0.0
+    }
+  },
+  "evolution_trace_sm75": [
+    {
+      "iter": 0,
+      "name": "baseline_m3",
+      "tok_s": 32.54,
+      "gbps": 126.0,
+      "err": 0.00389,
+      "flip": 0.0,
+      "accepted": true
+    },
+    {
+      "iter": 1,
+      "name": "vec_x128_2rows_sumx",
+      "tok_s": 42.89,
+      "gbps": 162.9,
+      "err": 0.00389,
+      "flip": 0.0,
+      "accepted": true
+    },
+    {
+      "iter": 2,
+      "name": "vec_x128_4rows_sumx",
+      "tok_s": 38.42,
+      "gbps": 156.4,
+      "err": 0.00389,
+      "flip": 0.0,
+      "accepted": false
+    },
+    {
+      "iter": 3,
+      "name": "pareto_fp16_accum_probe",
+      "tok_s": 28.61,
+      "gbps": 112.3,
+      "err": 0.02768,
+      "flip": 0.0,
+      "accepted": false
+    },
+    {
+      "iter": 4,
+      "name": "llm_iter_01_uint4_4rows",
+      "tok_s": 46.15,
+      "gbps": 190.1,
+      "err": 0.00389,
+      "flip": 0.0,
+      "accepted": true
+    },
+    {
+      "iter": 5,
+      "name": "llm_iter_10_hallucinated",
+      "tok_s": 7.11,
+      "gbps": 26.5,
+      "err": 811.09,
+      "flip": 1.0,
+      "accepted": false
+    }
+  ]
+}
