@@ -1,0 +1,219 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{cite}
+
+\newtheorem{proposition}{Proposition}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue!60!black,
+  citecolor=blue!60!black,
+  urlcolor=blue!60!black
+}
+
+\begin{document}
+
+\title{Subspace-Fused Quantized Inference: Zero-Overhead Multi-Axis Alignment Control, Quantization-Drift Mitigation, and Verified Autonomous Kernel Synthesis for Local LLMs}
+
+\author{
+  \IEEEauthorblockN{Anonymous Author(s)}
+  \IEEEauthorblockA{Research Project Manuscript}
+}
+
+\maketitle
+
+\begin{abstract}
+Deploying 4-bit quantized Large Language Models (LLMs) locally for specialized domains such as authorized cybersecurity analysis and secure software engineering exposes three coupled systems and alignment bottlenecks: (1) runtime activation steering via unfused Python hooks introduces extra global memory passes and kernel launches per layer; (2) 4-bit weight quantization perturbs the residual stream geometry, causing FP16-extracted steering vectors to drift from the quantized activation subspace; and (3) hand-tuning W4A16 matrix-vector decode kernels across heterogeneous GPU architectures is labor-intensive while unconstrained LLM-generated kernels risk silent numerical corruption. We present \texttt{q4steer}, a zero-dependency C++17/CUDA W4A16 inference engine targeting \texttt{Qwen2.5-Coder-7B-Instruct} that resolves all three challenges. First, we derive and implement a \emph{single-pass rank-$k$ orthonormal steering + RMSNorm} kernel using an exact algebraic norm-update identity, achieving a $2.39\times$ micro-kernel speedup over unfused two-pass steering on an NVIDIA Tesla T4 (\texttt{sm\_75}) and adding only $+0.82\%$ end-to-end decode overhead ($46.92 \pm 0.12$ vs.\ $47.31 \pm 0.22$\,tok/s) with live per-layer telemetry. Second, we measure angular drift between FP16 and W4A16 RTN steering subspaces across three behavioral axes, observing $9.37^\circ$--$9.99^\circ$ mean drift (up to $12.50^\circ$ max), motivating quantization-matched subspace extraction. Third, we introduce a 4-stage verified autonomous kernel synthesis loop that evolves W4A16 GEMV kernels under strict compilation, FP32 accuracy, 100-token greedy logit-parity, and \texttt{cudaEvent} latency gates---improving end-to-end T4 decode throughput by $+45.4\%$ over our initial baseline ($32.54 \to 47.31$\,tok/s) with $100/100$ exact token parity ($\text{KL} = 3.30\times 10^{-6}$\,nats) while automatically rejecting hallucinated and numerically unstable candidates.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Quantized LLM Inference, Activation Steering, CUDA Kernel Fusion, Autonomous Kernel Synthesis, W4A16 GEMV
+\end{IEEEkeywords}
+
+\section{Introduction}
+Local deployment of 7B-class coding models such as \texttt{Qwen2.5-Coder-7B-Instruct}~\cite{hui2024qwen25coder} on commodity 16--24\,GB GPUs (e.g., NVIDIA Tesla T4 and L4) relies heavily on 4-bit weight quantization (W4A16)~\cite{frantar2023gptq,lin2024awq,gerganov2023llamacpp}. In practice, operators frequently require dynamic behavioral control---for example, toggling between a conservative production assistant and an authorized security-auditing mode that avoids false refusals on legitimate vulnerability-analysis queries while preserving secure-coding rigor and concise output formatting.
+
+Static weight-abliteration~\cite{arditi2024refusal} bakes a single behavioral mode into a separate 4.5\,GiB checkpoint, preventing per-request control and doubling storage/VRAM footprints when multiple modes are needed. Conversely, dynamic representation engineering~\cite{turner2023actadd,zou2023repe} typically relies on unfused PyTorch forward hooks that incur extra global HBM read/write passes and Python dispatch overhead at every transformer layer. Furthermore, steering directions are almost universally extracted from FP16 models and applied blindly to 4-bit quantized deployments, ignoring quantization-induced subspace rotation. Finally, autoregressive batch-1 decode is strictly HBM-bandwidth bound~\cite{williams2009roofline}, making the W4A16 GEMV kernel the dominant performance bottleneck; while recent work explores LLM-driven kernel synthesis~\cite{ouyang2025kernelbench,romera2024funsearch}, unverified code generation easily introduces subtle FP16 rounding drift or catastrophic logit corruption.
+
+In this work, we address these three challenges jointly in \texttt{q4steer}, a standalone zero-dependency C++17/CUDA W4A16 inference engine:
+\begin{enumerate}
+  \item \textbf{Single-Pass Subspace-Fused Steering + RMSNorm:} We prove an exact algebraic norm-update identity for rank-$k$ orthonormal steering subspaces ($k \le 4$) that eliminates the second global memory pass required by unfused steering. On Tesla T4 (\texttt{sm\_75}), our fused kernel achieves a $2.39\times$ kernel speedup ($10.651\,\mu\text{s}$ vs.\ $25.417\,\mu\text{s}$ per layer) and only $+0.82\%$ end-to-end decode overhead ($46.92$ vs.\ $47.31$\,tok/s) with live per-layer scalar telemetry.
+  \item \textbf{Quantization-Drift Quantification \& Mitigation:} Across 84 contrastive prompts on \texttt{Qwen2.5-Coder-7B-Instruct}, we show that 4-bit RTN quantization rotates extracted steering directions by $9.37^\circ$--$9.99^\circ$ on average (up to $12.50^\circ$ max), motivating quantization-matched subspace extraction directly on the W4A16 residual stream.
+  \item \textbf{4-Stage Verified Autonomous Kernel Synthesis:} We build an automated LLM kernel evolution harness gated by \texttt{nvcc} compilation, randomized FP32 numerical parity ($\max|\Delta| < 10^{-2}$), 100-token greedy logit-parity ($0\%$ flip rate), and 1,000-iteration \texttt{cudaEvent} benchmarking. The harness discovers a register-resident 4-row/warp \texttt{uint4} W4A16 GEMV kernel that improves T4 decode throughput by $+45.4\%$ over our initial baseline ($32.54 \to 47.31$\,tok/s) while maintaining $100/100$ exact greedy token parity and cleanly cross-compiling for Ada Lovelace (\texttt{sm\_89}) with zero register spills.
+\end{enumerate}
+
+\section{Background \& Threat Model}
+\subsection{W4A16 Autoregressive Decode}
+For a 7B transformer with hidden dimension $d=3584$ and $L=28$ layers, single-token decode executes memory-bandwidth-bound matrix-vector products (GEMVs) with arithmetic intensity $\approx 2$\,FLOP/byte in W4A16. On an NVIDIA Tesla T4 (\texttt{sm\_75}, 300\,GB/s HBM, 4\,MB L2, no native BF16 Tensor Cores), all activation paths must use FP16 storage with FP32 accumulation to avoid overflow and precision loss.
+
+\subsection{Multi-Axis Activation Steering \& Threat Model}
+Activation steering~\cite{turner2023actadd,zou2023repe,arditi2024refusal} modifies the residual stream $h \in \mathbb{R}^d$ at layer $\ell$ along learned unit directions $u_j \in \mathbb{R}^d$. Our threat model considers a local developer or security engineer running a quantized coding LLM who needs \emph{per-request, reversible, multi-axis behavioral control} (e.g., suppressing false refusals on authorized CWE/vulnerability audits via thresholded clamping while amplifying secure-coding rigor and concise code-only output) without swapping multi-gigabyte checkpoints or trusting unverified runtime kernels.
+
+\section{Methodology}
+
+\subsection{The \texttt{.q4steer} Binary Format \& Zero-Dependency Engine}
+We design a self-contained binary format (\texttt{.q4steer}) starting with a magic header (\texttt{"Q4ST"}), version, model geometry struct, group-wise asymmetric RTN W4A16 metadata ($\text{group\_size}=128$, packed \texttt{uint32} INT4 nibbles, FP16 scales and zero-points), contiguous rank-$k$ orthonormal FP16 steering bases $U_\ell$ with calibrated thresholds $\tau_{\ell,j}$, and contiguous layer weights. For \texttt{Qwen2.5-Coder-7B-Instruct}, the complete binary occupies $4.514\,\text{GiB}$ with a fixed \texttt{layer\_stride} of $123,829,248\,\text{B}$. Storing the steering subspaces requires only $588.0\,\text{KB}$ for $k=3$ and $784.0\,\text{KB}$ for $k=4$ ($<0.02\%$ of model size). The runtime under \texttt{engine/} compiles strictly with C++17 and \texttt{nvcc} with zero external dependencies (no PyTorch, cuBLAS, or cuDNN) across six modular CUDA kernels: \texttt{w4a16\_gemv}, \texttt{fused\_subspace\_steer\_rmsnorm}, \texttt{rope\_kv\_cache}~\cite{su2024roformer}, \texttt{gqa\_flash\_decode}~\cite{ainslie2023gqa,dao2024flashattention2}, \texttt{fused\_swiglu}, and \texttt{sample}.
+
+\subsection{Single-Pass Rank-$k$ Orthonormal Steering + RMSNorm}
+Standard transformer blocks compute the residual addition $h = x + \Delta x$ followed by RMSNorm~\cite{zhang2019rmsnorm}: $\text{RMSNorm}(h) = h \cdot \left(\frac{1}{d}\|h\|_2^2 + \epsilon\right)^{-1/2} \odot \gamma$. Inserting rank-$k$ steering naively requires writing $h'$ to HBM and reading it back in a second pass to compute $\|h'\|_2^2$.
+
+\begin{proposition}[Single-Pass Orthonormal Norm Identity]
+Let $U_\ell = [u_1, \dots, u_k] \in \mathbb{R}^{d \times k}$ ($k \le 4$) be strictly orthonormal ($U_\ell^\top U_\ell = I_k$), let $h = x + \Delta x \in \mathbb{R}^d$, and let $p_j = \langle h, u_j \rangle$ for $j \in \{1, \dots, k\}$. For any signed scalar steering coefficients $c_1, \dots, c_k \in \mathbb{R}$ defining the steered residual $h' = h + \sum_{j=1}^k c_j u_j$, the squared Euclidean norm satisfies:
+\begin{equation}
+  \|h'\|_2^2 = \|h\|_2^2 + \sum_{j=1}^{k} \left(2 c_j p_j + c_j^2\right).
+  \label{eq:norm_identity}
+\end{equation}
+\end{proposition}
+
+\begin{proof}
+Expanding the squared Euclidean norm via bilinearity of the inner product:
+\begin{align}
+  \|h'\|_2^2 &= \left\langle h + \sum_{j=1}^k c_j u_j,\; h + \sum_{m=1}^k c_m u_m \right\rangle \nonumber \\
+  &= \|h\|_2^2 + 2\sum_{j=1}^k c_j \langle h, u_j \rangle + \sum_{j=1}^k \sum_{m=1}^k c_j c_m \langle u_j, u_m \rangle. \nonumber
+\end{align}
+By strict orthonormality of $U_\ell$, $\langle u_j, u_m \rangle = \delta_{jm}$ (Kronecker delta), which collapses all cross-terms ($j \neq m$) to zero and reduces the double sum to $\sum_{j=1}^k c_j^2$. Substituting $p_j = \langle h, u_j \rangle$ yields Eq.~\eqref{eq:norm_identity}.
+\end{proof}
+
+In \texttt{fused\_subspace\_steer\_rmsnorm.cu}, each thread block reads $x$, $\Delta x$, and $U_\ell$ once, keeping $h_i$ in registers while reducing $\|h\|_2^2$ and $p_1, \dots, p_k$ in FP32 across warps ($180\,\text{B}$ shared memory). Thread 0 then evaluates the gated coefficients:
+\begin{equation}
+  c_j = \begin{cases}
+    -\alpha_j p_j & \text{if suppression mode and } p_j > \tau_j, \\
+    0 & \text{if suppression mode and } p_j \le \tau_j, \\
+    +\alpha_j & \text{if directional amplification mode},
+  \end{cases}
+\end{equation}
+computes the exact post-steering inverse RMS scalar
+\begin{equation}
+  s = \operatorname{rsqrt}\!\left(\frac{\max\!\left(0,\; \|h\|_2^2 + \sum_{j=1}^k (2 c_j p_j + c_j^2)\right)}{d} + \epsilon\right),
+\end{equation}
+optionally writes $p_1, \dots, p_k$ to a lightweight GPU telemetry ring buffer, and broadcasts $c_j$ and $s$ so every thread updates $h'_i$ and writes $\text{norm\_out}_i = h'_i \cdot s \cdot \gamma_i$ in a single pass with zero additional global reads.
+
+\subsection{Quantization-Matched Subspace Extraction}
+To avoid quantization-induced misalignment, we extract contrastive mean-difference directions directly from the residual stream of the dequantized W4A16 RTN model (matching the exact inference arithmetic) across 84 contrastive prompts spanning three behavioral axes: \texttt{refusal\_frr} (false-refusal suppression), \texttt{secure\_coding\_rigor}, and \texttt{concise\_code\_only}. At each layer $\ell$, we apply FP64 Gram-Schmidt orthonormalization to guarantee $U_\ell^\top U_\ell = I_k$ before casting to FP16 for \texttt{.q4steer} packing.
+
+\subsection{4-Stage Verified Autonomous Kernel Synthesis}
+To optimize the HBM-bound \texttt{w4a16\_gemv.cu} kernel without sacrificing numerical correctness, we build an autonomous synthesis loop driven by \texttt{gemini-3-flash-preview} with architecture-aware prompts. Every proposed kernel candidate must pass four sequential gates:
+\begin{enumerate}
+  \item \textbf{Gate 1 (Build):} Clean \texttt{nvcc} compilation with zero errors.
+  \item \textbf{Gate 2 (Micro-Accuracy):} $\max|\Delta| < 10^{-2}$ against an FP32 CPU reference across 50 randomized test vectors.
+  \item \textbf{Gate 3 (End-to-End Logit Parity):} $0\%$ top-1 greedy token flip rate across a 100-token generation against dequantized W4A16 PyTorch.
+  \item \textbf{Gate 4 (Latency):} Mean \texttt{cudaEvent} latency over 1,000 iterations (after 100 warmup iterations) strictly beats the incumbent best kernel.
+\end{enumerate}
+
+\section{Experimental Setup}
+All live GPU experiments were executed on an NVIDIA Tesla T4 (\texttt{sm\_75}, Turing, 16\,GB VRAM, 300\,GB/s HBM, 4\,MB L2) running CUDA 13.0, with full cross-compilation verification for NVIDIA L4 (\texttt{sm\_89}, Ada Lovelace). Target model geometry is \texttt{Qwen2.5-Coder-7B-Instruct}: $L=28$, $d=3584$, $Q=28$, $KV=4$ (7:1 GQA), $\text{head\_dim}=128$, $\text{intermediate}=18944$, $\text{vocab}=152064$, $\text{RoPE }\theta=10^6$, $\epsilon=10^{-6}$, with QKV biases enabled. Micro-benchmarks use 100 warmup and 1,000 timed \texttt{cudaEvent} iterations; end-to-end decode throughput is reported as mean $\pm$ std over 3 independent trials.
+
+\section{Results}
+
+\subsection{RQ1: Single-Pass Fusion Overhead \& Parity}
+Table~\ref{tab:rq1} summarizes the micro-benchmark and end-to-end decode performance of \texttt{fused\_subspace\_steer\_rmsnorm.cu} on Tesla T4. Fusing rank-4 steering and telemetry into RMSNorm takes $10.651\,\mu\text{s}$/layer ($298.24\,\mu\text{s}$ across 28 layers), representing a $+4.323\,\mu\text{s}$/layer delta over unsteered $K=0$ ($6.328\,\mu\text{s}$/layer) and a \textbf{$2.39\times$ speedup} over unfused two-pass steering ($25.417\,\mu\text{s}$/layer, $711.67\,\mu\text{s}$/28L). Numerically, the CPU reference with $\alpha=0$ yields $\text{bit\_diff} = 0$, while GPU parity achieves $\text{err\_norm} \le 0.001936$ and $\text{err\_tel} = 0.000000$ with $0$ register spills ($64$ registers on \texttt{sm\_75}, $68$ on \texttt{sm\_89}, $180\,\text{B}$ shared memory). End-to-end across 3 trials on T4, enabling rank-3 steering + telemetry reduces throughput from $47.31 \pm 0.22$\,tok/s ($\text{TTFT}=310.3\,\text{ms}$) to $46.92 \pm 0.12$\,tok/s---an overhead of just \textbf{$+0.82\%$}. Fig.~\ref{fig:fusion} illustrates this breakdown.
+
+\begin{table}[t]
+\centering
+\caption{RQ1: Single-Pass Steering + RMSNorm Overhead on Tesla T4 (\texttt{sm\_75}, CUDA 13.0).}
+\label{tab:rq1}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+\textbf{Kernel / Mode} & \textbf{Per-Layer ($\mu$s)} & \textbf{28 Layers ($\mu$s)} & \textbf{Relative} \\
+\midrule
+Fused $K=0$ (Baseline)       & 6.328  & 177.19 & $1.00\times$ \\
+Fused $K=4$ + Telemetry      & 10.651 & 298.24 & $+4.323\,\mu\text{s}$/L \\
+Unfused $K=4$ (2-Pass)       & 25.417 & 711.67 & $2.39\times$ slower \\
+\midrule
+\multicolumn{4}{@{}l}{\textbf{End-to-End 7B Decode (3-Trial T4):}} \\
+Unsteered ($K=0$)            & \multicolumn{3}{r}{$47.31 \pm 0.22$\,tok/s (TTFT 310.3\,ms)} \\
+Steered ($K=3$ + Telemetry)  & \multicolumn{3}{r}{$46.92 \pm 0.12$\,tok/s ($+0.82\%$ overhead)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../results/figures/fig2_fusion_overhead.png}
+  \caption{RQ1: Per-layer latency comparison between unsteered RMSNorm ($K=0$), single-pass fused rank-4 steering + telemetry, and unfused two-pass steering on Tesla T4.}
+  \label{fig:fusion}
+\end{figure}
+
+\subsection{RQ2: 4-Bit Quantization-Induced Steering Drift}
+Table~\ref{tab:rq2} reports the angular drift between steering subspaces extracted from FP16 weights versus W4A16 RTN quantized weights across 84 contrastive prompts on Tesla T4. Offline FP64 Gram-Schmidt achieves $\max|U U^\top - I| = 5.55\times 10^{-16}$ for both FP16 and W4A16, and $5.51\times 10^{-5}$ (FP16) / $4.64\times 10^{-5}$ (W4A16) after FP16 casting. Across all three behavioral axes, 4-bit quantization induces $9.37^\circ$--$9.99^\circ$ mean angular drift and up to $12.50^\circ$ maximum drift, confirming that FP16-extracted vectors are rotated relative to the quantized residual stream and motivating quantization-matched extraction.
+
+\begin{table}[t]
+\centering
+\caption{RQ2: Angular Drift Between FP16 and W4A16 RTN Steering Subspaces (84 Contrastive Prompts, T4).}
+\label{tab:rq2}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Behavioral Axis} & \textbf{Mean Cos} & \textbf{Mean ($^\circ$)} & \textbf{Max ($^\circ$)} & \textbf{Peak SNR Layer} \\
+\midrule
+\texttt{refusal\_frr}         & 0.9865 & 9.37$^\circ$ & 10.93$^\circ$ & Layer 24 \\
+\texttt{secure\_coding\_rigor}& 0.9847 & 9.99$^\circ$ & 12.50$^\circ$ & Layer 27 \\
+\texttt{concise\_code\_only}  & 0.9862 & 9.51$^\circ$ & 11.07$^\circ$ & Layer 16 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{RQ3: Logit Parity \& Dual-Mode Alignment}
+Prior to kernel optimization, we validated the full 28-layer \texttt{q4steer} forward pass against dequantized W4A16 PyTorch over 100 greedy decode tokens. The engine achieved \textbf{$100/100$ exact token matches} ($\text{flip\_rate}=0.0$), with $\text{max\_logit\_err}=0.015625$, $\text{mean\_logit\_err}=0.00216$, and $\text{KL}=3.30\times 10^{-6}$\,nats, verifying mathematical fidelity of the zero-dependency runtime and enabling deterministic dual-mode switching via per-request $\alpha$ vectors.
+
+\subsection{RQ4: Autonomous Kernel Synthesis \& Speed-vs-Drift Pareto}
+Table~\ref{tab:rq4} and Figs.~\ref{fig:roofline}--\ref{fig:pareto} detail the progression of \texttt{w4a16\_gemv.cu} on Tesla T4. Starting from our initial M3 baseline ($32.54$\,tok/s, $29.845$\,ms, $126.0$\,GB/s), hand-tuning (\texttt{vec\_x128\_2rows\_sumx}) reached $42.89$\,tok/s ($23.089$\,ms, $162.9$\,GB/s, $+31.8\%$). Our 4-stage autonomous synthesis harness (\texttt{gemini-3-flash-preview}) discovered \texttt{iter\_001}, combining \texttt{\_\_launch\_bounds\_\_(128)}, 4 rows/warp, vectorized \texttt{uint4} weight loads with $4\times$\texttt{uint4} activation loads, and algebraic \texttt{sum\_x} zero-point factoring. This kernel achieved $46.15$\,tok/s in the evolution trial and \textbf{$47.31 \pm 0.22$\,tok/s} in the 3-trial M5 benchmark (\textbf{$+45.4\%$} over M3, $\sim 190$\,GB/s HBM, $80$ registers, $0$ spills on both \texttt{sm\_75} and \texttt{sm\_89}, $100/100$ parity, $\text{err}=0.00389$).
+
+Crucially, the 4-stage gate prevented silent regressions: an FP16 \texttt{\_\_hfma2} accumulation probe was rejected at Gate 2 ($\text{err}=0.02768 > 0.01$), a hallucinated candidate (\texttt{llm\_iter\_10}) was rejected with $\text{err}=811.09$, $\text{flip}=1.0$, and $7.11$\,tok/s, and \texttt{\_\_shared\_\_} barrier variants were rejected at Gate 4 ($73$--$99$\,GB/s). Finally, cross-compiling the entire engine and \texttt{q4steer\_server} for Ada Lovelace (\texttt{sm\_89}) succeeded with $0$ errors, $0$ warnings, and $0$ register spills across all 6 kernels.
+
+\begin{table}[t]
+\centering
+\caption{RQ4: W4A16 GEMV Evolution \& Gate Verification on Tesla T4 (\texttt{sm\_75}).}
+\label{tab:rq4}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Variant} & \textbf{tok/s} & \textbf{BW (GB/s)} & \textbf{Max Err} & \textbf{Gate} \\
+\midrule
+M3 Baseline                  & 32.54 & 126.0 & ---     & Base \\
+Hand-Tuned (\texttt{2rows})  & 42.89 & 162.9 & $<0.01$ & Pass \\
+LLM \texttt{iter\_001} (Evol)& 46.15 & $\sim$190 & 0.00389 & \textbf{Pass} \\
+LLM \texttt{iter\_001} (M5)  & $47.31\pm 0.22$ & $\sim$190 & 0.00389 & \textbf{Pass} \\
+\midrule
+FP16 \texttt{\_\_hfma2} Probe& ---   & ---   & 0.02768 & Reject (G2) \\
+\texttt{\_\_shared\_\_} Trials& ---  & 73--99& $<0.01$ & Reject (G4) \\
+Hallucinated \texttt{iter\_10}& 7.11 & ---   & 811.09  & Reject (G2/3) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../results/figures/fig1_roofline.png}
+  \caption{Roofline analysis of \texttt{q4steer} W4A16 decode kernels on Tesla T4 (\texttt{sm\_75}).}
+  \label{fig:roofline}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../results/figures/fig3_evolution_convergence.png}
+  \caption{RQ4: Autonomous kernel synthesis convergence from M3 baseline through hand-tuned and LLM-synthesized \texttt{iter\_001}.}
+  \label{fig:evolution}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\columnwidth]{../results/figures/fig4_speed_vs_drift_pareto.png}
+  \caption{RQ4: Speed-vs-numerical-drift Pareto frontier illustrating accepted vs.\ gate-rejected kernel candidates.}
+  \label{fig:pareto}
+\end{figure}
+
+\section{Limitations \& Future Work}
+While all 6 CUDA kernels and \texttt{q4steer\_server} cross-compile cleanly for Ada Lovelace (\texttt{sm\_89}) with zero warnings and zero register spills, live runtime benchmarking on an NVIDIA L4 GPU remains pending L4 cloud quota availability. Additionally, our current evaluation focuses on batch-1 autoregressive decode for \texttt{Qwen2.5-Coder-7B-Instruct}; extending single-pass orthonormal steering to batched prefill and mixed-precision Tensor Core GEMM paths~\cite{frantar2025marlin} is left for future work.
+
+\section{Conclusion}
+We presented \texttt{q4steer}, a zero-dependency C++17/CUDA W4A16 inference engine that unifies single-pass rank-$k$ orthonormal activation steering, quantization-matched subspace extraction, and 4-stage verified autonomous kernel synthesis. On Tesla T4, our exact norm-update identity achieves a $2.39\times$ micro-kernel speedup over unfused steering and only $+0.82\%$ end-to-end decode overhead, while our verified synthesis loop improves decode throughput by $+45.4\%$ ($32.54 \to 47.31$\,tok/s) with $100/100$ exact greedy token parity.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
