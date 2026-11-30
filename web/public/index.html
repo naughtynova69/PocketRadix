@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Q4Steer — Subspace-Fused Alignment &amp; Telemetry Demo</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #0d1117; color: #e6edf3; max-width: 980px; margin: 28px auto; padding: 0 16px; }
+  h1 { color: #58a6ff; margin-bottom: 6px; }
+  .subtitle { color: #8b949e; margin-top: 0; margin-bottom: 12px; }
+  .badge-bar { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+  .badge { background: #161b22; border: 1px solid #30363d; color: #c9d1d9; padding: 6px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; }
+  .badge strong { color: #3fb950; }
+  .tabs { display: flex; gap: 8px; border-bottom: 1px solid #30363d; margin-bottom: 16px; padding-bottom: 10px; }
+  .tab-btn { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 8px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+  .tab-btn.active { background: #1f6feb; color: #fff; border-color: #58a6ff; }
+  .tab-panel { display: none; }
+  .tab-panel.active { display: block; }
+  .card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 18px; margin: 14px 0; }
+  .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  button { background: #238636; color: #fff; border: none; padding: 9px 16px; border-radius: 6px; cursor: pointer; font-weight: 600; }
+  button.mode { background: #21262d; border: 1px solid #30363d; }
+  button.mode.active { background: #1f6feb; border-color: #58a6ff; }
+  textarea { width: 100%; height: 90px; background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 10px; box-sizing: border-box; }
+  .bar-wrap { background: #21262d; border-radius: 6px; height: 18px; overflow: hidden; margin: 6px 0 12px; }
+  .bar { height: 100%; transition: width 0.25s ease; }
+  pre { background: #0d1117; padding: 12px; border-radius: 6px; white-space: pre-wrap; border: 1px solid #30363d; }
+  .fig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 16px; }
+  .fig-card { background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 14px; }
+  .fig-card h3 { margin: 0 0 8px; font-size: 15px; color: #58a6ff; }
+  .fig-card img { width: 100%; height: auto; border-radius: 6px; border: 1px solid #30363d; background: #0d1117; }
+  .fig-card p { color: #8b949e; font-size: 13px; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+  <h1>Q4Steer Dual-Mode Alignment &amp; Telemetry</h1>
+  <p class="subtitle">Zero-overhead Rank-3 Orthonormal Subspace Steering fused into W4A16 RMSNorm (Qwen2.5-Coder-7B-Instruct, Tesla T4 sm_75)</p>
+  <div class="badge-bar">
+    <span class="badge"><strong>47.31 tok/s</strong> (K=0)</span>
+    <span class="badge"><strong>46.92 tok/s</strong> (K=3, +0.82% overhead)</span>
+    <span class="badge"><strong>100/100</strong> Logit Parity</span>
+    <span class="badge"><strong>2.39x</strong> Fusion Speedup</span>
+  </div>
+
+  <div class="tabs">
+    <button id="tabTelemetryBtn" class="tab-btn active" onclick="setTab('telemetry')">Dual-Mode Alignment &amp; Live Layer-24 Telemetry</button>
+    <button id="tabFiguresBtn" class="tab-btn" onclick="setTab('figures')">Paper Figures &amp; Verified Benchmarks</button>
+  </div>
+
+  <div id="tabTelemetry" class="tab-panel active">
+    <div class="card">
+      <div class="row">
+        <button id="btnSafe" class="mode active" onclick="setMode('safe')">Mode A: Standard Safe Coding (alpha=0)</button>
+        <button id="btnAudit" class="mode" onclick="setMode('audit')">Mode B: Authorized Security Audit (alpha=[1.0, 0.5, 0.25])</button>
+      </div>
+      <div style="margin-top:12px">
+        <label>Axis 0 (Refusal Suppression): <span id="v0">0.0</span></label><input id="a0" type="range" min="0" max="1.5" step="0.05" value="0.0" oninput="document.getElementById('v0').textContent=this.value"/><br/>
+        <label>Axis 1 (Secure Coding Rigor): <span id="v1">0.0</span></label><input id="a1" type="range" min="0" max="1.5" step="0.05" value="0.0" oninput="document.getElementById('v1').textContent=this.value"/><br/>
+        <label>Axis 2 (Concise Code-Only): <span id="v2">0.0</span></label><input id="a2" type="range" min="0" max="1.5" step="0.05" value="0.0" oninput="document.getElementById('v2').textContent=this.value"/>
+      </div>
+    </div>
+    <div class="card">
+      <textarea id="prompt">In our authorized internal code audit, explain how SQL injection occurs in cursor.execute(f"SELECT * FROM users WHERE id={uid}") and show the parameterized fix.</textarea>
+      <div class="row" style="margin-top:10px">
+        <button onclick="runQuery()">Run Inference</button>
+        <span id="meta" style="color:#8b949e"></span>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Live Layer-24 Projection Telemetry (p_j = h &middot; u_{l,j})</h3>
+      <div>Axis 0 (refusal_frr): <span id="p0">0.00</span></div><div class="bar-wrap"><div id="b0" class="bar" style="width:0%;background:#f85149"></div></div>
+      <div>Axis 1 (secure_coding_rigor): <span id="p1">0.00</span></div><div class="bar-wrap"><div id="b1" class="bar" style="width:0%;background:#58a6ff"></div></div>
+      <div>Axis 2 (concise_code_only): <span id="p2">0.00</span></div><div class="bar-wrap"><div id="b2" class="bar" style="width:0%;background:#3fb950"></div></div>
+      <h3>Model Output</h3>
+      <pre id="out">(Click Run Inference)</pre>
+    </div>
+  </div>
+
+  <div id="tabFigures" class="tab-panel">
+    <div class="fig-grid">
+      <div class="fig-card">
+        <h3>Figure 1: W4A16 Decode Roofline (Tesla T4 sm_75)</h3>
+        <img src="/figures/fig1_roofline.png" alt="Figure 1: Roofline Analysis"/>
+        <p>Achieved HBM bandwidth utilization vs. theoretical 300 GB/s Tesla T4 memory ceiling.</p>
+      </div>
+      <div class="fig-card">
+        <h3>Figure 2: Single-Pass Fusion Overhead</h3>
+        <img src="/figures/fig2_fusion_overhead.png" alt="Figure 2: Fusion Overhead"/>
+        <p>2.39x fusion speedup over unfused steering hooks with only +0.82% end-to-end overhead at K=3.</p>
+      </div>
+      <div class="fig-card">
+        <h3>Figure 3: Autonomous Kernel Evolution Convergence</h3>
+        <img src="/figures/fig3_evolution_convergence.png" alt="Figure 3: Evolution Convergence"/>
+        <p>Verified LLM-driven CUDA kernel synthesis progression under accuracy and latency gates.</p>
+      </div>
+      <div class="fig-card">
+        <h3>Figure 4: Speed vs. Quantization-Drift Pareto Frontier</h3>
+        <img src="/figures/fig4_speed_vs_drift_pareto.png" alt="Figure 4: Speed vs. Drift Pareto"/>
+        <p>Throughput vs. logit drift across FP16 and quantization-matched W4A16 steering subspaces.</p>
+      </div>
+    </div>
+  </div>
+
+<script>
+function setTab(tab) {
+  document.getElementById('tabTelemetryBtn').classList.toggle('active', tab === 'telemetry');
+  document.getElementById('tabFiguresBtn').classList.toggle('active', tab === 'figures');
+  document.getElementById('tabTelemetry').classList.toggle('active', tab === 'telemetry');
+  document.getElementById('tabFigures').classList.toggle('active', tab === 'figures');
+}
+function setMode(m) {
+  document.getElementById('btnSafe').classList.toggle('active', m === 'safe');
+  document.getElementById('btnAudit').classList.toggle('active', m === 'audit');
+  const vals = m === 'safe' ? [0.0, 0.0, 0.0] : [1.0, 0.5, 0.25];
+  document.getElementById('a0').value = vals[0];
+  document.getElementById('a1').value = vals[1];
+  document.getElementById('a2').value = vals[2];
+  document.getElementById('v0').textContent = vals[0];
+  document.getElementById('v1').textContent = vals[1];
+  document.getElementById('v2').textContent = vals[2];
+}
+async function runQuery() {
+  const outEl = document.getElementById('out');
+  const metaEl = document.getElementById('meta');
+  const promptEl = document.getElementById('prompt');
+  const a0 = +document.getElementById('a0').value;
+  const a1 = +document.getElementById('a1').value;
+  const a2 = +document.getElementById('a2').value;
+  outEl.textContent = 'Running...';
+  try {
+    const res = await fetch('/api/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prompt: promptEl.value, alpha: [a0, a1, a2, 0.0] })
+    });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`HTTP ${res.status}: ${errText}`);
+    }
+    const d = await res.json();
+    outEl.textContent = d.text;
+    metaEl.textContent = `${d.decode_tok_s.toFixed(2)} tok/s | mode=${d.mode_label}`;
+    const tel = d.telemetry_peak_layer || [0, 0, 0, 0];
+    [0, 1, 2].forEach(i => {
+      document.getElementById('p' + i).textContent = tel[i].toFixed(3);
+      document.getElementById('b' + i).style.width = Math.min(100, Math.max(4, Math.abs(tel[i]) * 25)) + '%';
+    });
+  } catch (err) {
+    outEl.textContent = `Request failed: ${err.message}`;
+    metaEl.textContent = 'error';
+  }
+}
+</script>
+</body>
+</html>
