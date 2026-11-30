@@ -77,10 +77,13 @@ def generate_hf_w4a16_reference(
     }
     if has_cuda and device_str != "cpu":
         load_kwargs["device_map"] = "auto"
-        if torch.cuda.device_count() == 1:
+        n_gpus = torch.cuda.device_count()
+        if n_gpus >= 2:
+            load_kwargs["max_memory"] = {i: "10GiB" for i in range(n_gpus)} | {"cpu": "24GiB"}
+        elif n_gpus == 1:
             total_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
             if total_gb < 18.0:
-                load_kwargs["max_memory"] = {0: "13GiB", "cpu": "24GiB"}
+                load_kwargs["max_memory"] = {0: "12GiB", "cpu": "24GiB"}
     else:
         load_kwargs["device_map"] = None
 
@@ -90,13 +93,20 @@ def generate_hf_w4a16_reference(
     model = AutoModelForCausalLM.from_pretrained(model_id, **load_kwargs)
     model.eval()
 
-    # Fake-quantize every transformer linear layer (and lm_head if quantized)
+    # Fake-quantize every transformer linear layer (and lm_head if quantized) in 4096-row chunks
+    # so large matrices like lm_head [152064, 3584] only use ~56 MiB temporary VRAM instead of ~6 GiB.
+    chunk_rows = 4096
     with torch.no_grad():
         for name, mod in model.named_modules():
             if isinstance(mod, torch.nn.Linear):
                 if name == "lm_head" and not lm_head_quantized:
                     continue
-                mod.weight.data = quantize_dequantize_w4a16_rtn(mod.weight.data, GROUP_SIZE)
+                out_f = mod.weight.shape[0]
+                for r0 in range(0, out_f, chunk_rows):
+                    r1 = min(r0 + chunk_rows, out_f)
+                    mod.weight.data[r0:r1] = quantize_dequantize_w4a16_rtn(mod.weight.data[r0:r1], GROUP_SIZE)
+    if has_cuda:
+        torch.cuda.empty_cache()
 
     input_device = model.model.embed_tokens.weight.device
 
