@@ -11,6 +11,9 @@
   - **Weighted full-token GEMV latency:** **`33.654 ms` (`111.8 GB/s` effective HBM, ~37% of T4's 300 GB/s peak)**.
 - **Target:** Push weighted full-token GEMV HBM bandwidth from **111.8 GB/s** toward **210–260 GB/s** (`45–55+ tok/s`) while maintaining **0% Top-1 greedy token flip rate** and **`max_abs_err < 1e-2`**.
 
+## CRITICAL DEADLOCK & SAFETY RULE
+- **NEVER `return` early (`if (row >= out_features) return;`) BEFORE `__syncthreads()`!** Every thread in the block MUST execute every `__syncthreads()` (guard only the row compute/write with `if (row < out_features)` AFTER shared-memory loads and barriers). Violating this causes a permanent GPU deadlock.
+
 ## Measured Pitfalls to Avoid on Tesla T4 (`sm_75`)
 - **DO NOT use naive lane-strided `uint4` loads (`u4_idx = lane_id; u4_idx += 32`) with inline `x_h2[u4_idx*16 + 0..15]` reads!** That regressed to **`56–89 GB/s` (`42–67 ms`)** on T4 because:
   1. Adjacent lanes read `x` at 64-byte stride (uncoalesced L1 amplification).
@@ -18,14 +21,12 @@
 - **DO NOT accumulate dot products in FP16 (`__hfma2`):** That triggered `max_abs_err = 0.02768 > 0.01` and failed Stage 2. Always accumulate in `float` (`fmaf`).
 
 ## High-Payoff Turing (`sm_75`) Optimization Strategies
-1. **Shared-Memory Activation Caching (`__shared__ __half s_x[...]`):**
-   - For `in_features = 3584`, the entire `x` vector is only **`7 KB`** (fits completely in Turing's 64 KB SM shared memory!). Load `x` ONCE per block using coalesced `float4`/`uint4` loads, `__syncthreads()`, then compute **8–16 output rows per block** reading `x` from shared memory (eliminating global `x` traffic and L1 thrashing).
-   - For `in_features = 18944` (`down_proj`), tile `x` in shared memory in chunks of `2048` or `4096` FP16 elements (`4–8 KB`).
-2. **Group-Aligned Sub-Warp Mapping (Read `scale`/`zp` ONCE per 128-element group):**
-   - Since `group_size = 128` = `16 uint32` words, map **16 threads per row** (or **32 threads = 2 groups/iter**) so lane `0..15` covers 1 exact group of 128 weights, reading `scales[g]` and `zeros[g]` ONCE per group (or broadcast via `__shfl_sync`) with ZERO division!
-3. **Coalesced `uint2` (64-bit) or `uint32` Weight Loads + Fast Unpack:**
-   - Keep adjacent lanes reading adjacent `uint32` / `uint2` addresses in `row_q` (100% coalesced 128 B cache lines).
-   - Use fast bitfield unpack (`__int2float_rn` or IEEE-754 float-bias magic unpack / `lop3` trick) + `fmaf` in FP32 with **0 register spills** (`<= 48–64` regs/thread).
+1. **Factor Out Zero-Point (`sum_x` ALU Reduction):**
+   - `sum_{i=0..7} (q_i - zp) * x_i = sum_{i=0..7} (q_i * x_i) - zp * sum_{i=0..7} x_i`. This eliminates **8 `FSUB` instructions per `uint32` word** (1 `fmaf(-zp, sum_x, dot_qx)` instead of 8 subtracts)!
+2. **Shared-Memory Activation Tiling (`__shared__ __half s_x[2048]` = 4 KB):**
+   - Tile `x` in `2048`-element FP16 chunks (`4 KB` shared memory -> keeps 100% occupancy on Turing's 64 KB SM smem for BOTH `K = 3584` and `K = 18944`!). Load each tile ONCE per block with coalesced `uint4`/`float4` loads, `__syncthreads()`, and reuse across **8–16 rows per block**.
+3. **8-Thread or 16-Thread Sub-Warp Group Alignment (Read `scale`/`zp` ONCE per 128-element group):**
+   - With `8` threads per row and coalesced `uint2` (64-bit) loads (`8 threads × 16 weights = 128 elements = 1 exact group`), or `16` threads per row with `uint32` loads (`16 threads × 8 weights = 128 elements`), each sub-warp reads `scales[g]` and `zeros[g]` **ONCE per group** with zero division and 100% coalesced 64 B / 128 B weight transactions!
 
 ## Immutable ABI & Data Layout (`engine/include/kernels.cuh`)
 You MUST keep the exact namespace and function signature:

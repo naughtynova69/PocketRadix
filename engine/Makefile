@@ -41,7 +41,7 @@ dirs:
 
 # ---- Milestone 1 targets ----
 $(BUILD_DIR)/fused_subspace_steer_rmsnorm.o: kernels/fused_subspace_steer_rmsnorm.cu include/kernels.cuh include/config.h include/q4steer_format.h | dirs
-	$(NVCC) $(NVCC_FLAGS) -dc $< -o $@
+	$(NVCC) $(NVCC_FLAGS) -c $< -o $@
 
 $(BIN_DIR)/test_fused_steer_rmsnorm: tests/test_fused_steer_rmsnorm.cu kernels/fused_subspace_steer_rmsnorm.cu include/kernels.cuh include/config.h include/q4steer_format.h | dirs
 	$(NVCC) $(NVCC_FLAGS) kernels/fused_subspace_steer_rmsnorm.cu tests/test_fused_steer_rmsnorm.cu -o $@
@@ -51,9 +51,31 @@ bin/cpu/test_fused_steer_rmsnorm_cpu: tests/test_fused_steer_rmsnorm_cpu.cpp inc
 
 milestone1: $(BIN_DIR)/test_fused_steer_rmsnorm bin/cpu/test_fused_steer_rmsnorm_cpu
 
+ENGINE_OBJS := \
+	$(BUILD_DIR)/fused_subspace_steer_rmsnorm.o \
+	$(BUILD_DIR)/w4a16_gemv.o \
+	$(BUILD_DIR)/rope_kv_cache.o \
+	$(BUILD_DIR)/gqa_flash_decode.o \
+	$(BUILD_DIR)/fused_swiglu.o \
+	$(BUILD_DIR)/sample.o \
+	$(BUILD_DIR)/loader.o \
+	$(BUILD_DIR)/model.o
+
+$(BUILD_DIR)/%.o: kernels/%.cu $(HEADERS) | dirs
+	$(NVCC) $(NVCC_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/loader.o: src/loader.cpp $(HEADERS) | dirs
+	$(NVCC) $(NVCC_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/model.o: src/model.cu $(HEADERS) | dirs
+	$(NVCC) $(NVCC_FLAGS) -c $< -o $@
+
+$(BUILD_DIR)/main.o: src/main.cpp $(HEADERS) | dirs
+	$(NVCC) $(NVCC_FLAGS) -c $< -o $@
+
 # ---- Milestone 3 targets ----
-$(BIN_DIR)/q4steer: $(ENGINE_SRCS) src/main.cpp $(HEADERS) | dirs
-	$(NVCC) $(NVCC_FLAGS) $(ENGINE_SRCS) src/main.cpp -o $@
+$(BIN_DIR)/q4steer: $(ENGINE_OBJS) $(BUILD_DIR)/main.o | dirs
+	$(NVCC) $(NVCC_FLAGS) $(ENGINE_OBJS) $(BUILD_DIR)/main.o -o $@
 
 $(BIN_DIR)/test_milestone3_kernels: $(ENGINE_SRCS) tests/test_milestone3_kernels.cu $(HEADERS) | dirs
 	$(NVCC) $(NVCC_FLAGS) $(ENGINE_SRCS) tests/test_milestone3_kernels.cu -o $@

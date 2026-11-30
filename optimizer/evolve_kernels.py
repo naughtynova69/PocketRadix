@@ -270,13 +270,14 @@ def call_llm_api(
 ) -> str:
     """Zero-extra-dependency HTTP adapter for Gemini, OpenAI, OpenRouter, and Anthropic."""
     if provider == "gemini":
-        api_key = os.environ.get("GEMINI_API_KEY", "")
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY is not set.")
         url = (
             api_base
-            or f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
+            or f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
         )
+        headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
         gen_cfg: dict[str, Any] = {"temperature": 0.4, "maxOutputTokens": 8192}
         if "gemini-3" in model:
             gen_cfg["thinkingConfig"] = {"thinkingLevel": "LOW"}
@@ -291,11 +292,12 @@ def call_llm_api(
         last_err: Exception | None = None
         for attempt in range(3):
             try:
-                resp = requests.post(url, json=payload, timeout=timeout_s)
+                resp = requests.post(url, headers=headers, json=payload, timeout=timeout_s)
                 if resp.status_code in (429, 503) and attempt < 2:
                     time.sleep(3.0 * (2 ** attempt))
                     continue
-                resp.raise_for_status()
+                if resp.status_code >= 400:
+                    raise RuntimeError(f"Gemini HTTP {resp.status_code}: {resp.text[:250]}")
                 return extract_gemini_response_text(resp.json())
             except (requests.exceptions.Timeout, requests.exceptions.RequestException) as exc:
                 last_err = exc
@@ -1037,7 +1039,10 @@ def compile_gate_binary(
         str(out_bin),
     ]
     t0 = time.perf_counter()
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        return False, time.perf_counter() - t0, PtxasStats(), "nvcc compile timed out after 90s"
     elapsed = time.perf_counter() - t0
     combined = (proc.stderr or "") + "\n" + (proc.stdout or "")
     stats = parse_ptxas_output(combined)
@@ -1051,7 +1056,10 @@ def run_gate_binary(
 ) -> tuple[dict[str, Any] | None, str]:
     """Stage 2 + Stage 4: Run 50-vector FP32 accuracy gate and 1,000-iter cudaEvent benchmark."""
     cmd = [str(bin_path), "--warmup", str(warmup), "--iters", str(iters)]
-    proc = subprocess.run(cmd, capture_output=True, text=True)
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
+    except subprocess.TimeoutExpired:
+        return None, "GPU gate binary timed out after 90s (likely __syncthreads() deadlock in candidate kernel)"
     data = parse_gate_json(proc.stdout or "")
     err = (proc.stderr or "").strip()
     return data, err
@@ -1072,11 +1080,15 @@ def run_stage3_parity_gate(
 
     engine_dir = REPO_ROOT / "engine"
     engine_bin = engine_dir / "bin" / arch / "q4steer"
-    build_proc = subprocess.run(
-        ["make", "-C", str(engine_dir), f"bin/{arch}/q4steer", f"ARCH={arch}", f"NVCC={nvcc}"],
-        capture_output=True,
-        text=True,
-    )
+    try:
+        build_proc = subprocess.run(
+            ["make", "-C", str(engine_dir), f"bin/{arch}/q4steer", f"ARCH={arch}", f"NVCC={nvcc}"],
+            capture_output=True,
+            text=True,
+            timeout=120,
+        )
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "Stage 3 make q4steer timed out after 120s"}
     if build_proc.returncode != 0:
         return {"ok": False, "error": (build_proc.stderr or build_proc.stdout)[-400:]}
 
@@ -1099,7 +1111,10 @@ def run_stage3_parity_gate(
             "--dump-logits",
             str(dump_path),
         ]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "error": "Stage 3 q4steer decode timed out after 120s"}
         if proc.returncode != 0:
             return {"ok": False, "error": (proc.stderr or proc.stdout)[-400:]}
 
@@ -1363,8 +1378,17 @@ def run_evolution(args: argparse.Namespace) -> dict[str, Any]:
         rec.achieved_gbps = float(gate_data["achieved_gbps"])
         rec.shapes = gate_data.get("shapes", {})
 
-        # Stage 3: End-to-end 100-token logit parity (run for ALL compiling candidates so Pareto plot has real flip_rate!)
-        if stage3_enabled:
+        # Stage 3: End-to-end 100-token logit parity
+        # Run on baseline, any candidate within 1.05x of current best (including fast-but-drifting
+        # Pareto points), or all candidates if --stage3-all is set.
+        best_ms_now = best_record.weighted_gemv_ms if best_record else None
+        should_run_stage3 = stage3_enabled and (
+            is_baseline
+            or getattr(args, "stage3_all", False)
+            or best_ms_now is None
+            or (rec.weighted_gemv_ms is not None and rec.weighted_gemv_ms <= best_ms_now * 1.05)
+        )
+        if should_run_stage3:
             kernel_path.write_text(code, encoding="utf-8")
             p_res = run_stage3_parity_gate(
                 arch=args.arch,
@@ -1397,7 +1421,7 @@ def run_evolution(args: argparse.Namespace) -> dict[str, Any]:
 
     try:
         # Iteration 0: Baseline
-        print(f"=== Milestone 4 Autonomous Kernel Evolution ({args.arch}, provider={provider}/{model_name}) ===")
+        print(f"=== Milestone 4 Autonomous Kernel Evolution ({args.arch}, provider={provider}/{model_name}) ===", flush=True)
         base_rec = evaluate_candidate(0, "baseline", original_code, is_baseline=True)
         records.append(base_rec)
         best_record = base_rec
@@ -1407,7 +1431,8 @@ def run_evolution(args: argparse.Namespace) -> dict[str, Any]:
 
         print(
             f"[iter 00 | baseline] gemv={base_rec.weighted_gemv_ms:.3f}ms ({base_rec.achieved_gbps:.1f} GB/s) "
-            f"| err={base_rec.max_abs_err:.5f} | flip={base_rec.flip_rate} | tok/s={base_rec.decode_tok_s}"
+            f"| err={base_rec.max_abs_err:.5f} | flip={base_rec.flip_rate} | tok/s={base_rec.decode_tok_s}",
+            flush=True,
         )
 
         # Prepare iteration sequence
@@ -1447,7 +1472,7 @@ def run_evolution(args: argparse.Namespace) -> dict[str, Any]:
                     records.append(err_rec)
                     with log_path.open("a", encoding="utf-8") as f:
                         f.write(json.dumps(asdict(err_rec)) + "\n")
-                    print(f"[iter {it:02d} | {mut_name:<24}] REJECTED (stage0_llm_error) | {err_rec.error_excerpt[:120]}")
+                    print(f"[iter {it:02d} | {mut_name:<24}] REJECTED (stage0_llm_error) | {err_rec.error_excerpt[:120]}", flush=True)
                     continue
 
             rec = evaluate_candidate(it, mut_name, cand_code, is_baseline=False)
@@ -1469,7 +1494,8 @@ def run_evolution(args: argparse.Namespace) -> dict[str, Any]:
             err_s = f"{rec.max_abs_err:.5f}" if rec.max_abs_err is not None else "N/A"
             print(
                 f"[iter {it:02d} | {mut_name:<24}] {status:<30} | gemv={ms_s} ({gb_s}) "
-                f"| err={err_s} | flip={rec.flip_rate} | tok/s={rec.decode_tok_s}"
+                f"| err={err_s} | flip={rec.flip_rate} | tok/s={rec.decode_tok_s}",
+                flush=True,
             )
     finally:
         # Atomic rollback guarantee: never leave a rejected/broken candidate in engine/kernels/w4a16_gemv.cu
@@ -1525,6 +1551,7 @@ def main() -> None:
     parser.add_argument("--nvcc", type=str, default="nvcc")
     parser.add_argument("--out-dir", type=Path, default=Path("results/evolve_sm75"))
     parser.add_argument("--include-drift-probe", action="store_true", help="Include FP16-accum Pareto drift probe in builtin-mutations")
+    parser.add_argument("--stage3-all", action="store_true", help="Run Stage 3 parity even on candidates slower than 1.05x best")
     parser.add_argument("--apply-best", action="store_true", help="Write strictly verified best kernel back to engine/kernels/w4a16_gemv.cu")
     parser.add_argument("--dry-run-cpu", action="store_true", help="Run deterministic CPU-only simulation without nvcc/GPU")
     args = parser.parse_args()
