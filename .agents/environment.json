@@ -1,0 +1,3 @@
+{
+  "install": "sed -i '/case \\$- in/,/esac/d' ~/.bashrc 2>/dev/null || true; if ! command -v nvcc >/dev/null 2>&1; then sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends nvidia-cuda-toolkit; fi; if ! command -v uv >/dev/null 2>&1; then curl -LsSf https://astral.sh/uv/install.sh | sh; fi; export PATH=\"$HOME/.local/bin:/opt/pipx/bin:$PATH\"; grep -qxF 'export PATH=\"$HOME/.local/bin:/opt/pipx/bin:$PATH\"' ~/.bashrc || echo 'export PATH=\"$HOME/.local/bin:/opt/pipx/bin:$PATH\"' >> ~/.bashrc; uv sync --no-install-project"
+}
