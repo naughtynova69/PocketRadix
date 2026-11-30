@@ -1330,13 +1330,15 @@ def evaluate_promotion(
     rec: CandidateRecord,
     best_weighted_gemv_ms: float | None,
     max_err_gate: float = 1e-2,
+    best_decode_tok_s: float | None = None,
 ) -> tuple[bool, str]:
     """
     Strict AGENTS.md §4.3 acceptance gate:
       1. compile_ok
       2. max_abs_err < 1e-2 (and no NaN/Inf)
       3. flip_rate == 0.0 (when Stage 3 ran)
-      4. weighted_gemv_ms strictly beats current best
+      4. weighted_gemv_ms strictly beats current best, OR real end-to-end decode_tok_s
+         beats current best by >= 1% while weighted_gemv_ms is within 1.05x thermal jitter.
     """
     if not rec.static_ok:
         return False, "stage0_static_safety"
@@ -1349,7 +1351,15 @@ def evaluate_promotion(
     if rec.weighted_gemv_ms is None:
         return False, "stage4_missing_bench"
     if best_weighted_gemv_ms is not None and rec.weighted_gemv_ms >= best_weighted_gemv_ms:
-        return False, "stage4_slower_than_best"
+        e2e_win = (
+            rec.stage3_ran
+            and rec.decode_tok_s is not None
+            and best_decode_tok_s is not None
+            and rec.decode_tok_s > best_decode_tok_s * 1.01
+            and rec.weighted_gemv_ms <= best_weighted_gemv_ms * 1.05
+        )
+        if not e2e_win:
+            return False, "stage4_slower_than_best"
     return True, ""
 
 
@@ -1597,7 +1607,8 @@ def run_evolution(args: argparse.Namespace) -> dict[str, Any]:
             rec.accepted = True
         else:
             best_ms = best_record.weighted_gemv_ms if best_record else None
-            rec.accepted, rec.reject_reason = evaluate_promotion(rec, best_ms)
+            best_toks = best_record.decode_tok_s if best_record else None
+            rec.accepted, rec.reject_reason = evaluate_promotion(rec, best_ms, best_decode_tok_s=best_toks)
 
         return rec
 

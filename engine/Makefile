@@ -73,9 +73,15 @@ $(BUILD_DIR)/model.o: src/model.cu $(HEADERS) | dirs
 $(BUILD_DIR)/main.o: src/main.cpp $(HEADERS) | dirs
 	$(NVCC) $(NVCC_FLAGS) -c $< -o $@
 
-# ---- Milestone 3 targets ----
+$(BUILD_DIR)/server.o: src/server.cpp $(HEADERS) | dirs
+	$(NVCC) $(NVCC_FLAGS) -c $< -o $@
+
+# ---- Milestone 3 & 5 targets ----
 $(BIN_DIR)/q4steer: $(ENGINE_OBJS) $(BUILD_DIR)/main.o | dirs
 	$(NVCC) $(NVCC_FLAGS) $(ENGINE_OBJS) $(BUILD_DIR)/main.o -o $@
+
+$(BIN_DIR)/q4steer_server: $(ENGINE_OBJS) $(BUILD_DIR)/server.o | dirs
+	$(NVCC) $(NVCC_FLAGS) $(ENGINE_OBJS) $(BUILD_DIR)/server.o -o $@
 
 $(BIN_DIR)/test_milestone3_kernels: $(ENGINE_SRCS) tests/test_milestone3_kernels.cu $(HEADERS) | dirs
 	$(NVCC) $(NVCC_FLAGS) $(ENGINE_SRCS) tests/test_milestone3_kernels.cu -o $@
@@ -86,7 +92,7 @@ $(BIN_DIR)/bench_w4a16_gemv_gate: kernels/w4a16_gemv.cu tests/bench_w4a16_gemv_g
 bin/cpu/test_milestone3_cpu: src/loader.cpp tests/test_milestone3_cpu.cpp include/config.h include/q4steer_format.h include/tensor.h include/kv_cache.h include/model.h | dirs
 	$(CXX) $(CXX_FLAGS) -DQ4STEER_CPU_ONLY src/loader.cpp tests/test_milestone3_cpu.cpp -o $@ -lm
 
-milestone3: $(BIN_DIR)/q4steer $(BIN_DIR)/test_milestone3_kernels $(BIN_DIR)/bench_w4a16_gemv_gate bin/cpu/test_milestone3_cpu
+milestone3: $(BIN_DIR)/q4steer $(BIN_DIR)/q4steer_server $(BIN_DIR)/test_milestone3_kernels $(BIN_DIR)/bench_w4a16_gemv_gate bin/cpu/test_milestone3_cpu
 
 # ---- Test & Verification targets ----
 test-cpu: bin/cpu/test_fused_steer_rmsnorm_cpu bin/cpu/test_milestone3_cpu
