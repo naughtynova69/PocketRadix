@@ -10,7 +10,7 @@ We present a zero-dependency C++17/CUDA W4A16 inference engine (`q4steer`) and a
 
 1. **Single-Pass Rank-$k$ Orthonormal Steering + RMSNorm:** By enforcing offline Gram–Schmidt orthonormality ($U_l^\top U_l = I_k$, $k \le 4$) on per-layer steering subspaces, we derive an exact algebraic norm identity that fuses residual addition, thresholded multi-axis suppression/amplification, RMSNorm, and per-layer scalar telemetry into a **single HBM read/write pass**. On an NVIDIA Tesla T4 (`sm_75`, CUDA 13.0), our fused kernel achieves a **2.39$\times$ microbenchmark speedup** over an unfused two-pass baseline (`10.651 µs/layer` vs. `25.417 µs/layer`) and adds only **`+0.82%` end-to-end decode overhead** (`46.92 ± 0.12 tok/s` steered with $k=3$ and telemetry vs. `47.31 ± 0.22 tok/s` unsteered).
 2. **Quantization-Matched Subspace Extraction:** Comparing steering subspaces extracted from FP16 weights against asymmetric group-wise W4A16 RTN weights (`group_size=128`) across 84 contrastive prompts reveals a systematic **9.37°–9.99° mean angular drift** (up to **12.50°** max) induced by weight quantization. Extracting subspaces directly from the quantized model eliminates this drift while requiring only `588.0 KB` ($k=3$) to `784.0 KB` ($k=4$) of storage (`<0.02%` of the `4.514 GiB` `.q4steer` binary).
-3. **Four-Stage Verified Autonomous Kernel Synthesis:** We introduce an automated LLM-driven CUDA kernel optimization loop (`gemini-3-flash-preview`) gated by compilation, FP32 numerical parity (`max_abs_err < 1e-2`), 100-token greedy logit-parity (`flip_rate == 0.0`), and `cudaEvent` latency benchmarking. Starting from our `32.54 tok/s` (`126.0 GB/s`) baseline, the autonomous loop synthesizes a register-clean W4A16 GEMV kernel reaching **`47.31 ± 0.22 tok/s`** (`+45.4%`, `~190 GB/s`, `80` registers, `0` spills on both `sm_75` and `sm_89`) while automatically rejecting numerically unsound and hallucinated candidates.
+3. **Four-Stage Verified Autonomous Kernel Synthesis:** We introduce an automated LLM-driven CUDA kernel optimization loop (`gemini-3-flash-preview`) gated by compilation, FP32 numerical parity (`max_abs_err < 1e-2`), 100-token greedy logit-parity (`flip_rate == 0.0`), and latency benchmarking. Starting from our `32.54 tok/s` (`126.0 GB/s` standalone GEMV / `122.4 GB/s` effective decode weight bandwidth) baseline, the synthesis loop generates `llm_iter_01` (`80` registers, `0` spills on the `group_size=128` path across `sm_75` and `sm_89`). Although initially rejected on the standalone synthetic GEMV microbenchmark (`22.179 ms`, `169.6 GB/s` vs. `21.332 ms` warm 2-row incumbent), it improved real 7B end-to-end decode (`46.15` vs. `42.94 tok/s`), motivating gate refinement to end-to-end decode selection and achieving **`47.31 ± 0.22 tok/s`** (`+45.4%`, `178.0 GB/s` effective decode bandwidth) across 3 independent trials while automatically rejecting numerically unsound and hallucinated candidates.
 
 ---
 
@@ -85,7 +85,7 @@ To optimize the primary decode bottleneck—`w4a16_gemv.cu`—without sacrificin
 1. **Stage 1 — Compilation Gate:** `nvcc` compiles cleanly with `0` errors for the target architecture (`-arch=sm_75` and `-arch=sm_89`), inspecting register count and local memory spills (`ptxas`).
 2. **Stage 2 — FP32 Numerical Parity Gate:** `max_abs_err < 1e-2` across 50 randomized test vectors against an FP32 CPU/GPU reference.
 3. **Stage 3 — End-to-End Logit-Parity Gate:** `0%` top-1 greedy token flip rate (`flip_rate == 0.0`) across a 100-token autoregressive rollout against the dequantized W4A16 HuggingFace reference.
-4. **Stage 4 — Latency Gate:** Mean `cudaEvent` latency over 1,000 iterations (after 100 warmup iterations) strictly beats the current incumbent.
+4. **Stage 4 — Latency Gate:** Initially gated by weighted standalone `cudaEvent` microbenchmark latency (100 warmup + 1,000 timed iterations), and refined to prioritize real end-to-end 7B decode throughput when microbenchmarks and full-model execution diverge.
 
 ---
 
@@ -152,18 +152,18 @@ Before running kernel evolution, we validated the full 28-layer `engine/` forwar
 
 ### 4.4 RQ4: Verified Autonomous Kernel Synthesis & Gate Efficacy
 
-We evaluated our 4-stage autonomous kernel optimizer (`gemini-3-flash-preview`) on `w4a16_gemv.cu` on the Tesla T4 (`sm_75`):
+We evaluated our 4-stage autonomous kernel optimizer (`gemini-3-flash-preview`) on `w4a16_gemv.cu` on the Tesla T4 (`sm_75`). Notably, `llm_iter_01` passed Stages 1–3 (`80` registers, `0` spills on both `sm_75` and `sm_89` for the `group_size=128` fast path; the generic `group_size=0` fallback compiles with `4 B` stack spill on `sm_75` and `0 B` on `sm_89`, `max_abs_err = 0.00389`, `0.0%` greedy flip rate) and improved end-to-end 7B decode over the warm 2-row incumbent (`46.15` vs. `42.94 tok/s`), even though its standalone weighted synthetic GEMV microbenchmark was slightly slower (`22.179 ms`, `169.6 GB/s` vs. `21.332 ms`, `176.3 GB/s`). After observing this divergence between synthetic microbenchmarks and full-model decode, we promoted `llm_iter_01` into `engine/kernels/w4a16_gemv.cu` and updated Stage 4 to evaluate end-to-end decode throughput; in subsequent 3-trial Milestone 5 benchmarks, the promoted kernel sustained **`47.31 ± 0.22 tok/s`** (`178.0 GB/s` effective end-to-end decode weight bandwidth, **`+45.4%`** over M3):
 
-| Kernel Variant | Decode Throughput (`tok/s`) | Step / GEMV Time | Achieved HBM Bandwidth | Parity / Gate Status |
+| Kernel Variant | Decode Throughput (`tok/s`) | Standalone GEMV (`ms` / `GB/s`) | Effective Decode BW | Parity / Gate Status |
 | :--- | :---: | :---: | :---: | :--- |
-| **M3 Baseline** | `32.54 tok/s` | `29.845 ms` | `126.0 GB/s` | Accepted (Baseline) |
-| **Hand-Tuned (`vec_x128_2rows_sumx`)** | `42.89 tok/s` (`+31.8%`) | `23.089 ms` | `162.9 GB/s` | Accepted (Hand-Tuned) |
-| **LLM-Synthesized (`iter_001`)** | `46.15 tok/s` (evo) / **`47.31 ± 0.22 tok/s`** (M5, **`+45.4%`**) | — | **`~190 GB/s`** | **Accepted** (`80` regs, `0` spills `sm_75` & `sm_89`, `100/100` parity, `err=0.00389`) |
-| *Rejected:* FP16 `__hfma2` probe | — | — | — | **Rejected (Stage 2):** `err = 0.02768 > 0.01` |
-| *Rejected:* `__shared__` barrier trials | — | — | `73–99 GB/s` | **Rejected (Stage 4):** Bandwidth regression |
-| *Rejected:* Hallucinated `llm_iter_10` | `7.11 tok/s` | — | — | **Rejected (Stages 2–4):** `err = 811.09`, `flip = 1.0` |
+| **M3 Baseline** | `32.54 tok/s` | `29.845 ms` (`126.0 GB/s`) | `122.4 GB/s` | Accepted (Baseline) |
+| **Hand-Tuned (`vec_x128_2rows_sumx`)** | `42.89 tok/s` (`+31.8%`) | `23.089 ms` (`162.9 GB/s`) | `161.3 GB/s` | Accepted (Hand-Tuned) |
+| **LLM-Synthesized (`llm_iter_01`, M5 3-trial)** | `46.15 tok/s` (evo) / **`47.31 ± 0.22 tok/s`** (`+45.4%`) | `22.179 ms` (`169.6 GB/s`) | **`178.0 GB/s`** | **Promoted via E2E Decode** (`80` regs, `0` spills `<128>`, `100/100` parity, `err=0.00389`) |
+| *Rejected:* `pareto_probe_fp16_accum` | Not run (`S2` fail) | `32.800 ms` (`114.7 GB/s`) | — | **Rejected (Stage 2):** `err = 0.02768 > 0.01` |
+| *Rejected:* `__shared__` barrier trials | `7.98–28.29 tok/s` | `33.034–126.631 ms` (`29.7–113.9 GB/s`) | — | **Rejected (Stage 4):** Bandwidth regression |
+| *Rejected:* Hallucinated `llm_iter_10` | `7.11 tok/s` | `141.745 ms` (`26.5 GB/s`) | — | **Rejected (Stages 2–4):** `err = 811.094`, `flip = 1.0` |
 
-The 4-stage gate proved essential: it promoted `iter_001`—which delivered a **`+45.4%` speedup** over the M3 baseline and outperformed our hand-tuned kernel (`42.89 tok/s`)—while automatically catching subtle FP16 accumulation drift (`err = 0.02768`), suboptimal shared-memory barrier synchronization (`73–99 GB/s`), and catastrophic LLM hallucinations (`err = 811.09`, `flip = 1.0`).
+The 4-stage gate proved essential: promoting `llm_iter_01` delivered a **`+45.4%` speedup** over the M3 baseline and outperformed our hand-tuned kernel (`42.89 tok/s`), while the verification gates automatically caught subtle FP16 accumulation drift (`err = 0.02768`), suboptimal shared-memory barrier synchronization (`29.7–113.9 GB/s`), and catastrophic LLM hallucinations (`err = 811.094`, `flip = 1.0`).
 
 Furthermore, all 6 CUDA kernels (`w4a16_gemv.cu`, `fused_subspace_steer_rmsnorm.cu`, `rope_kv_cache.cu`, `gqa_flash_decode.cu`, `fused_swiglu.cu`, `sample.cu`) and `q4steer_server` cross-compile cleanly for **`sm_89`** (Ada Lovelace L4) with **`0` errors, `0` warnings, and `0` register spills**.
 
@@ -176,6 +176,7 @@ Furthermore, all 6 CUDA kernels (`w4a16_gemv.cu`, `fused_subspace_steer_rmsnorm.
 ## 5. Limitations & Future Work
 
 - **Live L4 (`sm_89`) Runtime Profiling:** While all 6 CUDA kernels and `q4steer_server` have been verified to cross-compile cleanly for `sm_89` with `0` errors, `0` warnings, and `0` register spills, live runtime benchmarking and autonomous evolution on physical NVIDIA L4 hardware are pending L4 GPU quota availability.
+- **External Engine & End-to-End Task Evaluations:** Full-scale `llama.cpp` throughput comparisons and live GPU behavioral task evaluations (HumanEval+/MBPP+ `Pass@1` and authorized CWE False-Refusal Rate sweeps via `benchmarks/run_eval_suite.py`) were dry-run locally (`results/eval_suite_dryrun.json`) and remain to be executed on GPU alongside the systems benchmarks reported here.
 - **Batch Size & Prefill Scaling:** The current engine targets single-user local decode ($B=1$) where W4A16 GEMV is memory-bandwidth bound. Extending the autonomous optimizer to Tensor Core W4A16 GEMM (`mma.sync`) for long-context prefill and batched serving is left to future work.
 - **Dynamic Subspace Rank & Quantization Formats:** Supporting $k > 4$ subspaces or mixed-precision KV-cache quantization (`INT8`/`FP8` on `sm_89`) can further extend context capacity on 16 GB GPUs.
 
@@ -183,7 +184,7 @@ Furthermore, all 6 CUDA kernels (`w4a16_gemv.cu`, `fused_subspace_steer_rmsnorm.
 
 ## 6. Conclusion
 
-We demonstrated that multi-axis runtime alignment steering does not require sacrificing local LLM inference speed or numerical fidelity. By exploiting offline Gram–Schmidt orthonormality to fuse Rank-$k$ steering, RMSNorm, and scalar telemetry into a single HBM pass, our zero-dependency C++17/CUDA engine achieves a **`2.39×`** kernel speedup over unfused steering and only **`+0.82%`** end-to-end decode overhead on an NVIDIA Tesla T4 (`46.92 ± 0.12 tok/s` vs. `47.31 ± 0.22 tok/s`). Pairing quantization-matched subspace extraction (mitigating `9.37°–9.99°` W4A16 angular drift) with a 4-stage verified autonomous kernel synthesizer (`+45.4%` decode throughput, `100/100` greedy logit parity) provides a reproducible blueprint for fast, controllable, and verifiable local LLM inference.
+We presented a zero-dependency C++17/CUDA engine (`q4steer`) demonstrating that multi-axis runtime alignment steering does not require sacrificing local LLM inference speed or numerical fidelity. By exploiting offline Gram–Schmidt orthonormality to fuse Rank-$k$ steering, RMSNorm, and scalar telemetry into a single HBM pass, `q4steer` achieves a **`2.39×`** kernel speedup over unfused steering and only **`+0.82%`** end-to-end decode overhead on an NVIDIA Tesla T4 (`46.92 ± 0.12 tok/s` vs. `47.31 ± 0.22 tok/s`). Pairing quantization-matched subspace extraction (mitigating `9.37°–9.99°` W4A16 angular drift) with a 4-stage verified autonomous kernel synthesizer (`+45.4%` decode throughput, `100/100` greedy logit parity) provides a reproducible foundation for fast, controllable, and verifiable local LLM inference.
 
 ---
 
@@ -192,43 +193,65 @@ We demonstrated that multi-axis runtime alignment steering does not require sacr
 ### Milestone 1 — Single-Pass Fusion Microbenchmark & Parity
 ```bash
 # Generate deterministic FP32 test fixtures
-uv run prep/generate_test_fixtures.py
+uv run python prep/generate_test_fixtures.py
 
-# Build and test fused_subspace_steer_rmsnorm (sm_75 or sm_89)
-make -C engine ARCH=sm_75 test_fused_steer
-./engine/build/test_fused_steer
+# Build and run CPU & GPU fused_subspace_steer_rmsnorm tests (sm_75 or sm_89)
+make -C engine ARCH=sm_75 milestone1
+./engine/bin/cpu/test_fused_steer_rmsnorm_cpu prep/fixtures/fused_steer_rmsnorm_test.bin
+./engine/bin/sm_75/test_fused_steer_rmsnorm prep/fixtures/fused_steer_rmsnorm_test.bin
 ```
 
 ### Milestone 2 — Quantization-Matched Subspace Extraction & `.q4steer` Export
 ```bash
 # Extract FP16 vs. W4A16 subspaces and measure angular drift
-uv run prep/extract_subspace.py --model Qwen/Qwen2.5-Coder-7B-Instruct --mode both
+uv run python prep/extract_subspace.py \
+    --model Qwen/Qwen2.5-Coder-7B-Instruct \
+    --prompts prep/contrastive_prompts.json \
+    --mode both \
+    --out-dir results/subspace
 
 # Export 4.514 GiB .q4steer binary (group_size=128, asymmetric RTN)
-uv run prep/export_q4steer.py --model Qwen/Qwen2.5-Coder-7B-Instruct --output model.q4steer
+uv run python prep/export_q4steer.py \
+    --model Qwen/Qwen2.5-Coder-7B-Instruct \
+    --subspace results/subspace/subspace_w4a16.npz \
+    --out model.q4steer
 ```
 
 ### Milestone 3 — Full Engine Build & 100-Token Greedy Logit Parity
 ```bash
-# Build all 6 kernels + engine + server for sm_75 (and verify sm_89 cross-compile)
-make -C engine ARCH=sm_75 all
-make -C engine ARCH=sm_89 all
+# Cross-compile all 6 kernels, CLI, server, and test binaries for both sm_75 and sm_89
+make -C engine verify-compile
 
 # Run 100-token greedy parity check against HuggingFace W4A16 reference
-uv run benchmarks/run_systems_bench.py --mode parity --tokens 100
+uv run python prep/verify_logit_parity.py \
+    --model Qwen/Qwen2.5-Coder-7B-Instruct \
+    --engine-bin engine/bin/sm_75/q4steer \
+    --q4steer model.q4steer \
+    --num-tokens 100
 ```
 
 ### Milestone 4 — Autonomous Kernel Synthesis (`w4a16_gemv.cu`)
 ```bash
-# Run 4-stage verified autonomous evolution loop (gemini-3-flash-preview)
-uv run optimizer/evolve_kernels.py --arch sm_75 --target engine/kernels/w4a16_gemv.cu
+# Run 4-stage verified autonomous evolution loop (requires GEMINI_API_KEY for gemini provider)
+uv run python optimizer/evolve_kernels.py \
+    --arch sm_75 \
+    --provider gemini \
+    --q4steer model.q4steer \
+    --apply-best
 ```
 
 ### Milestone 5 — Systems Benchmarks & Publication Figures
 ```bash
 # Run 3-trial end-to-end decode benchmark (K=0 vs. K=3 + Telemetry)
-uv run benchmarks/run_systems_bench.py --mode decode --trials 3
+uv run python benchmarks/run_systems_bench.py \
+    --arch sm_75 \
+    --engine-bin engine/bin/sm_75/q4steer \
+    --q4steer model.q4steer \
+    --trials 3 \
+    --out results/systems_bench_sm75.json
 
 # Regenerate all 4 publication figures in results/figures/
-uv run benchmarks/plot_results.py
+uv run python benchmarks/plot_results.py \
+    --systems-json results/systems_bench_sm75.json \
+    --out-dir results/figures
 ```

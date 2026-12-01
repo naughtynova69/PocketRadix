@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f172a,50:1e3a8a,100:06b6d4&height=210&section=header&text=Q4Steer%20%E2%80%A2%20Meteor&fontSize=52&fontColor=ffffff&fontAlignY=38&desc=Subspace-Fused%20Quantized%20Inference%20%7C%2046.15%20tok%2Fs%20on%20Tesla%20T4&descAlignY=62&descSize=16&animation=fadeIn" alt="Q4Steer Meteor Banner" width="100%" />
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f172a,50:1e3a8a,100:06b6d4&height=210&section=header&text=Q4Steer%20%E2%80%A2%20Meteor&fontSize=52&fontColor=ffffff&fontAlignY=38&desc=Subspace-Fused%20Quantized%20Inference%20%7C%2047.31%20tok%2Fs%20on%20Tesla%20T4&descAlignY=62&descSize=16&animation=fadeIn" alt="Q4Steer Meteor Banner" width="100%" />
 
 <table>
   <tr>
@@ -12,7 +12,7 @@
     <td align="left">
       <h3>Zero-Overhead Multi-Axis Alignment Control, Quantization-Drift Mitigation &amp; Verified Autonomous Kernel Synthesis</h3>
       <p>
-        <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=15&duration=2600&pause=1100&color=38BDF8&vCenter=true&width=640&height=32&lines=%3E+46.15+tok%2Fs+W4A16+Decode+on+Tesla+T4+(190.1+GB%2Fs);%3E+100%2F100+Exact+Greedy+Logit+Parity+(0.0%25+Flip+Rate);%3E+Single-Pass+Rank-4+Steering%3A+0.59%25+Overhead+(2.39x+Faster);%3E+Zero+External+C%2B%2B%2FCUDA+Runtime+Dependencies" alt="Live Terminal Metrics" />
+        <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=15&duration=2600&pause=1100&color=38BDF8&vCenter=true&width=640&height=32&lines=%3E+47.31+tok%2Fs+W4A16+Decode+on+Tesla+T4+(178.0+GB%2Fs+E2E);%3E+100%2F100+Exact+Greedy+Logit+Parity+(0.0%25+Flip+Rate);%3E+Single-Pass+Rank-3+Steering%3A+%2B0.82%25+Overhead+(2.39x+Faster);%3E+Zero+External+C%2B%2B%2FCUDA+Runtime+Dependencies" alt="Live Terminal Metrics" />
       </p>
       <p>
         A zero-dependency C++17/CUDA W4A16 inference engine and research toolkit for <code>Qwen2.5-Coder-7B-Instruct</code> (drop-in compatible with <code>Qwen2.5-Coder-7B-Abliterated</code> and <code>DeepHat V2 / WhiteRabbitNeo 7B</code>). Dynamically toggle false-refusal suppression, secure-coding rigor, and concise code-only output on a single <code>4.514 GiB</code> checkpoint with live Layer-24 telemetry.
@@ -22,9 +22,9 @@
 </table>
 
 <p>
-  <a href="#verified-tesla-t4-benchmarks"><img src="https://img.shields.io/badge/Tesla%20T4-46.15%20tok%2Fs-10b981?style=for-the-badge&logo=nvidia&logoColor=white" alt="Tesla T4 46.15 tok/s" /></a>
+  <a href="#verified-tesla-t4-benchmarks"><img src="https://img.shields.io/badge/Tesla%20T4-47.31%20tok%2Fs-10b981?style=for-the-badge&logo=nvidia&logoColor=white" alt="Tesla T4 47.31 tok/s" /></a>
   <a href="#verified-tesla-t4-benchmarks"><img src="https://img.shields.io/badge/Logit%20Parity-100%2F100%20(0%25%20Flip)-2563eb?style=for-the-badge" alt="100/100 Logit Parity" /></a>
-  <a href="#verified-tesla-t4-benchmarks"><img src="https://img.shields.io/badge/Steer%20Overhead-0.59%25%20(2.39x%20Faster)-06b6d4?style=for-the-badge" alt="0.59% Steering Overhead" /></a>
+  <a href="#verified-tesla-t4-benchmarks"><img src="https://img.shields.io/badge/Steer%20Overhead-%2B0.82%25%20(2.39x%20Faster)-06b6d4?style=for-the-badge" alt="+0.82% Steering Overhead" /></a>
   <a href="#architecture"><img src="https://img.shields.io/badge/Engine-Zero--Dep%20C%2B%2B17%20%2F%20CUDA-76b900?style=for-the-badge&logo=cplusplus&logoColor=white" alt="Zero-Dependency C++17 CUDA" /></a>
   <a href="#quickstart"><img src="https://img.shields.io/badge/Arch-sm__75%20%7C%20sm__89-6366f1?style=for-the-badge" alt="sm_75 and sm_89" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-f59e0b?style=for-the-badge" alt="Apache 2.0 License" /></a>
@@ -56,7 +56,7 @@ Running a local 7B coding model for both everyday software engineering and autho
 | **Static Abliteration Bloat** | Editing weights permanently forces duplicate ~4.5 GB checkpoints per mode and risks silent coding regressions. | **Single-Pass Rank-$k$ ($k \le 4$) Steering (RQ1):** Runtime $\vec{\alpha}$ switches modes on one `4.514 GiB` `.q4steer` file using **802.8 KB** extra VRAM (< 0.02% of model size). |
 | **Unfused Hook & Guardrail Tax** | Python-level steering hooks add extra HBM passes; enterprise setups run a second multi-GB guardrail LLM. | **Fused Steering + Telemetry (RQ1 & RQ3):** One global read into registers runs **2.39× faster** than unfused 2-pass steering (`10.65 µs` vs `25.42 µs`/layer) while logging scalar $p_j$ telemetry for free. |
 | **Hidden 4-Bit Steering Drift** | Steering vectors extracted in `FP16` rotate under 4-bit rounding noise across 28 layers. | **Quantization-Matched Extraction (RQ2):** `prep/extract_subspace.py` extracts Gram-Schmidt orthonormal bases directly under exact `group_size=128` asymmetric RTN W4A16 noise (< 1.5 GB peak VRAM). |
-| **Unverified AI-Generated Kernels** | Autonomous LLM kernel optimizers chase `tok/s` without catching silent logit flips that break code security. | **4-Stage Verified Evolution (RQ4):** `optimizer/evolve_kernels.py` synthesized our `46.15 tok/s` kernel while rejecting hallucinated (`err = 811.09`) and `FP16`-accum (`err = 0.0277`) drift probes. |
+| **Unverified AI-Generated Kernels** | Autonomous LLM kernel optimizers chase `tok/s` without catching silent logit flips that break code security. | **4-Stage Verified Evolution (RQ4):** `optimizer/evolve_kernels.py` generated `llm_iter_01` (`46.15 tok/s` evo / `47.31 tok/s` 3-trial M5, promoted via E2E decode) while rejecting hallucinated (`err = 811.094`) and `FP16`-accum (`err = 0.0277`) drift probes. |
 
 <img src="assets/live_divider.svg" width="100%" alt="" />
 
@@ -70,14 +70,14 @@ All measurements below were recorded on **NVIDIA Tesla T4 (`sm_75`, 16 GB VRAM, 
 
 ### Kernel Evolution & Gatekeeper Trace (`sm_75`)
 
-| Variant / Candidate | Decode (`tok/s`) | HBM (`GB/s`) | Weighted GEMV (`ms`) | FP32 Max Err | Top-1 Flip | Gatekeeper Status |
+| Variant / Candidate | Decode (`tok/s`) | Standalone GEMV (`ms` / `GB/s`) | E2E Weight BW | FP32 Max Err | Top-1 Flip | Gatekeeper Status |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| `baseline_w4a16_m3` | 32.54 | 126.0 | 29.845 | `0.00389` | `0.0%` | Accepted (Baseline) |
-| `hand_tuned_vec_x128_2rows` | 42.89 | 162.9 | 23.089 | `0.00389` | `0.0%` | Accepted (1.32×) |
-| **`llm_iter_01_uint4_4rows` (K=0)** | **46.15** | **190.1** | **21.670** | **`0.00389`** | **`0.0%`** | **Accepted Winner (1.42×)** |
-| **`llm_iter_01_uint4_4rows` (K=3 Steered)** | **45.88** | **189.0** | **21.800** | **`0.00389`** | **`0.0%`** | **Active Steered (+0.59%)** |
-| `pareto_fp16_accum_probe` | 28.61 | 112.3 | — | `0.02768` | `0.0%` | Rejected (`err > 1e-2`) |
-| `llm_iter_10_hallucinated` | 7.11 | 26.5 | — | `811.09` | `100.0%` | Rejected (Drift + Flip) |
+| `baseline_w4a16_m3` | 32.54 | `29.845 ms` / `126.0` | `122.4 GB/s` | `0.00389` | `0.0%` | Accepted (Baseline) |
+| `hand_tuned_vec_x128_2rows` | 42.89 | `23.089 ms` / `162.9` | `161.3 GB/s` | `0.00389` | `0.0%` | Accepted (`1.32×` E2E) |
+| **`llm_iter_01_uint4_4rows` (K=0, M5 3-trial)** | **47.31 ± 0.22** (`46.15` evo) | `22.179 ms` / `169.6` | **`178.0 GB/s`** | **`0.00389`** | **`0.0%`** | **Promoted via E2E Decode (`1.45×`)** |
+| **`llm_iter_01_uint4_4rows` (K=3 Steered, M5)** | **46.92 ± 0.12** | `22.179 ms` / `169.6` | **`176.5 GB/s`** | **`0.00389`** | **`0.0%`** | **Active Steered (`+0.82%` cost)** |
+| `pareto_probe_fp16_accum` | Not run (`S2` fail) | `32.800 ms` / `114.7` | — | `0.02768` | — | Rejected (`err > 1e-2`) |
+| `llm_iter_10_hallucinated` | 7.11 | `141.745 ms` / `26.5` | — | `811.094` | `100.0%` | Rejected (Drift + Flip) |
 
 ### Publication Figures (300 DPI)
 
@@ -85,7 +85,7 @@ All measurements below were recorded on **NVIDIA Tesla T4 (`sm_75`, 16 GB VRAM, 
   <tr>
     <td align="center" width="50%">
       <img src="results/figures/fig1_roofline.png" alt="Tesla T4 Roofline and Throughput" width="100%" />
-      <br/><sub><b>Fig 1.</b> Tesla T4 HBM bandwidth utilization &amp; 7B decode progression (32.54 → 46.15 tok/s).</sub>
+      <br/><sub><b>Fig 1.</b> Tesla T4 effective end-to-end HBM bandwidth &amp; 7B decode progression (32.54 → 47.31 tok/s).</sub>
     </td>
     <td align="center" width="50%">
       <img src="results/figures/fig2_fusion_overhead.png" alt="Single-Pass Fusion Overhead" width="100%" />
@@ -116,7 +116,7 @@ flowchart LR
     end
 
     subgraph Engine["Zero-Dependency C++17 / CUDA Engine (6 Kernels)"]
-        D["w4a16_gemv.cu (46.15 tok/s)"] --> E["fused_subspace_steer_rmsnorm.cu (Rank-k + Telemetry)"]
+        D["w4a16_gemv.cu (47.31 tok/s)"] --> E["fused_subspace_steer_rmsnorm.cu (Rank-k + Telemetry)"]
         E --> F["rope_kv_cache.cu & gqa_flash_decode.cu"]
         F --> G["fused_swiglu.cu & sample.cu"]
         G --> H["q4steer CLI & q4steer_server HTTP/1.1"]
@@ -150,7 +150,7 @@ $$h' = h + \sum_{j=1}^{k} c_j \hat{u}_{l,j}, \qquad \Vert h' \Vert_2^2 = \Vert h
 
 | Kernel | Role & Key Optimizations |
 | --- | --- |
-| [`w4a16_gemv.cu`](engine/kernels/w4a16_gemv.cu) | Verified `gemini-3-flash-preview` kernel (`46.15 tok/s` on T4): 128-bit `uint4` weight loads (32 INT4/txn), 4 rows/warp, zero-point factoring $\sum (q - z)x = \sum qx - z\sum x$, `__launch_bounds__(128)`. |
+| [`w4a16_gemv.cu`](engine/kernels/w4a16_gemv.cu) | `gemini-3-flash-preview` kernel (`47.31 ± 0.22 tok/s` 3-trial T4 / `46.15 tok/s` evo): 128-bit `uint4` weight loads (32 INT4/txn), 4 rows/warp, zero-point factoring $\sum (q - z)x = \sum qx - z\sum x$, `__launch_bounds__(128)`. |
 | [`fused_subspace_steer_rmsnorm.cu`](engine/kernels/fused_subspace_steer_rmsnorm.cu) | **Core contribution:** Single-pass Rank-$k$ steering, threshold gating, scalar telemetry ring buffer, and RMSNorm (`2.39×` faster than unfused 2-pass). |
 | [`rope_kv_cache.cu`](engine/kernels/rope_kv_cache.cu) | In-place Rotary Positional Embeddings (`theta = 1e6`) and FP16 KV-cache append. |
 | [`gqa_flash_decode.cu`](engine/kernels/gqa_flash_decode.cu) | Single-query Grouped-Query Attention (28 Q heads / 4 KV heads, 7:1 GQA, `head_dim = 128`). |
@@ -265,7 +265,7 @@ curl http://127.0.0.1:8080/health
 curl -X POST http://127.0.0.1:8080/v1/generate_ids \
   -H "Content-Type: application/json" \
   -d '{"prompt_tokens":[151644,872,198,7985,151645,198,151644,77091,198],"max_new_tokens":64,"alpha":[1.0,0.5,0.25,0.0],"mode":[1,2,2,0]}'
-# -> {"tokens":[...],"decode_tok_s":45.88,"telemetry_peak_layer":[2.84,1.92,1.15,0.0]}
+# -> {"tokens":[...],"decode_tok_s":46.92,"telemetry_peak_layer":[2.84,1.92,1.15,0.0]}
 ```
 
 </details>
@@ -377,7 +377,7 @@ uv run python benchmarks/plot_results.py \
 ├── assets/            # Live-animated SVG HUDs & Meteor tactical operator emblem
 ├── engine/
 │   ├── include/       # config.h, q4steer_format.h, tensor.h, kv_cache.h, kernels.cuh, model.h
-│   ├── kernels/       # 6 modular CUDA kernels (w4a16_gemv.cu @ 46.15 tok/s, fused_subspace_steer_rmsnorm.cu, ...)
+│   ├── kernels/       # 6 modular CUDA kernels (w4a16_gemv.cu @ 47.31 tok/s, fused_subspace_steer_rmsnorm.cu, ...)
 │   ├── src/           # loader.cpp, model.cu, main.cpp (CLI), server.cpp (POSIX HTTP/1.1 server)
 │   ├── tests/         # CPU & GPU FP32 parity suites + cudaEvent GEMV/fusion micro-benchmarks
 │   └── Makefile       # sm_75 & sm_89 builds, verify-compile, test-cpu, test-gpu
@@ -394,7 +394,7 @@ uv run python benchmarks/plot_results.py \
 | **Milestone 1** | `.q4steer` binary format, deterministic fixtures, single-pass `fused_subspace_steer_rmsnorm.cu` (2.39× speedup) | Completed |
 | **Milestone 2** | RQ2 FP16 vs. W4A16 subspace extraction (`prep/extract_subspace.py`) & streaming `.q4steer` exporter | Completed |
 | **Milestone 3** | Full 6-kernel W4A16 CUDA runtime (`q4steer` CLI) passing 100/100 greedy logit parity | Completed |
-| **Milestone 4** | Verified autonomous kernel evolution (`optimizer/evolve_kernels.py`) reaching **46.15 tok/s** on Tesla T4 | Completed |
+| **Milestone 4** | Verified autonomous kernel evolution (`optimizer/evolve_kernels.py`) yielding `llm_iter_01` (**47.31 tok/s** M5 / **46.15 tok/s** evo) on Tesla T4 | Completed |
 | **Milestone 5** | Systems/security benchmarks, 4× 300-DPI paper figures, `q4steer_server` HTTP API & live telemetry Web UI | Completed |
 
 For the complete research methodology, mathematical derivations, and engineering invariants, see [`docs/Gautam_Project_Spec_v2.md`](docs/Gautam_Project_Spec_v2.md) and [`AGENTS.md`](AGENTS.md).

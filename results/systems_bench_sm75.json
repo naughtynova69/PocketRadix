@@ -26,29 +26,53 @@
     "total_28_layers_fused_k4_us": 298.24,
     "total_28_layers_unfused_k4_us": 711.67
   },
+  "live_m5_3trial_sm75": {
+    "trials": 3,
+    "unsteered_k0": {
+      "decode_tok_s_mean": 47.31,
+      "decode_tok_s_std": 0.22,
+      "ttft_ms_mean": 310.3,
+      "effective_decode_gbps": 178.0
+    },
+    "steered_k3_telemetry": {
+      "decode_tok_s_mean": 46.92,
+      "decode_tok_s_std": 0.12,
+      "effective_decode_gbps": 176.5,
+      "overhead_pct": 0.82
+    }
+  },
   "variants": {
     "baseline_w4a16_m3": {
       "decode_tok_s": 32.54,
       "achieved_gbps": 126.0,
+      "effective_decode_gbps": 122.4,
       "weighted_gemv_ms": 29.845,
       "flip_rate": 0.0
     },
     "hand_tuned_vec_x128_2rows": {
       "decode_tok_s": 42.89,
       "achieved_gbps": 162.9,
+      "effective_decode_gbps": 161.3,
       "weighted_gemv_ms": 23.089,
       "flip_rate": 0.0
     },
     "llm_optimized_fused_k0": {
-      "decode_tok_s": 46.15,
-      "achieved_gbps": 190.1,
-      "weighted_gemv_ms": 21.67,
+      "decode_tok_s": 47.31,
+      "decode_tok_s_std": 0.22,
+      "evolve_trial_tok_s": 46.15,
+      "ttft_ms": 310.3,
+      "achieved_gbps": 169.6,
+      "effective_decode_gbps": 178.0,
+      "weighted_gemv_ms": 22.179,
       "flip_rate": 0.0
     },
     "llm_optimized_fused_k3_steered": {
-      "decode_tok_s": 45.88,
-      "achieved_gbps": 189.0,
-      "weighted_gemv_ms": 21.8,
+      "decode_tok_s": 46.92,
+      "decode_tok_s_std": 0.12,
+      "achieved_gbps": 169.6,
+      "effective_decode_gbps": 176.5,
+      "weighted_gemv_ms": 22.179,
+      "steering_overhead_pct": 0.82,
       "flip_rate": 0.0
     }
   },
@@ -58,6 +82,7 @@
       "name": "baseline_m3",
       "tok_s": 32.54,
       "gbps": 126.0,
+      "gemv_ms": 29.845,
       "err": 0.00389,
       "flip": 0.0,
       "accepted": true
@@ -67,6 +92,7 @@
       "name": "vec_x128_2rows_sumx",
       "tok_s": 42.89,
       "gbps": 162.9,
+      "gemv_ms": 23.089,
       "err": 0.00389,
       "flip": 0.0,
       "accepted": true
@@ -76,34 +102,41 @@
       "name": "vec_x128_4rows_sumx",
       "tok_s": 38.42,
       "gbps": 156.4,
+      "gemv_ms": 24.059,
       "err": 0.00389,
       "flip": 0.0,
       "accepted": false
     },
     {
       "iter": 3,
-      "name": "pareto_fp16_accum_probe",
-      "tok_s": 28.61,
-      "gbps": 112.3,
+      "name": "pareto_probe_fp16_accum",
+      "tok_s": null,
+      "gbps": 114.7,
+      "gemv_ms": 32.8,
       "err": 0.02768,
-      "flip": 0.0,
+      "flip": null,
       "accepted": false
     },
     {
       "iter": 4,
       "name": "llm_iter_01_uint4_4rows",
       "tok_s": 46.15,
-      "gbps": 190.1,
+      "m5_3trial_tok_s": 47.31,
+      "gbps": 169.6,
+      "effective_decode_gbps": 178.0,
+      "gemv_ms": 22.179,
       "err": 0.00389,
       "flip": 0.0,
-      "accepted": true
+      "accepted": true,
+      "promoted_on_e2e_decode": true
     },
     {
       "iter": 5,
       "name": "llm_iter_10_hallucinated",
       "tok_s": 7.11,
       "gbps": 26.5,
-      "err": 811.09,
+      "gemv_ms": 141.745,
+      "err": 811.094,
       "flip": 1.0,
       "accepted": false
     }

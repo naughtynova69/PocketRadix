@@ -54,7 +54,7 @@ def plot_fig1_roofline(data: dict[str, Any], out_dir: Path) -> Path:
     variants = data["variants"]
     labels = ["Milestone 3\nBaseline", "Hand-Tuned\n(2-row/warp)", "LLM-Optimized\n(Fused K=0)", "LLM-Optimized\n(Fused K=3+Tel)"]
     keys = ["baseline_w4a16_m3", "hand_tuned_vec_x128_2rows", "llm_optimized_fused_k0", "llm_optimized_fused_k3_steered"]
-    gbps = [variants[k]["achieved_gbps"] for k in keys]
+    gbps = [variants[k].get("effective_decode_gbps", variants[k]["achieved_gbps"]) for k in keys]
     toks = [variants[k]["decode_tok_s"] for k in keys]
 
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12, 4.8), dpi=300)
@@ -63,7 +63,7 @@ def plot_fig1_roofline(data: dict[str, Any], out_dir: Path) -> Path:
     bars1 = ax1.bar(labels, gbps, color=colors, width=0.55, edgecolor="black", linewidth=0.7)
     ax1.axhline(300.0, color="#D62728", linestyle="--", linewidth=1.6, label="T4 Theoretical Peak (300 GB/s)")
     ax1.axhline(240.0, color="#FF7F0E", linestyle=":", linewidth=1.6, label="T4 Practical STREAM Ceiling (~240 GB/s)")
-    ax1.set_ylabel("Effective HBM Bandwidth (GB/s)", fontweight="bold")
+    ax1.set_ylabel("Effective End-to-End HBM Bandwidth (GB/s)", fontweight="bold")
     ax1.set_title("Tesla T4 (sm_75) HBM Bandwidth Utilization", fontweight="bold")
     ax1.set_ylim(0, 330)
     ax1.grid(axis="y", alpha=0.3)
@@ -119,10 +119,10 @@ def plot_fig2_fusion_overhead(data: dict[str, Any], out_dir: Path) -> Path:
 
 
 def plot_fig3_evolution_convergence(data: dict[str, Any], out_dir: Path) -> Path:
-    trace = data["evolution_trace_sm75"]
+    trace = [t for t in data["evolution_trace_sm75"] if t.get("tok_s") is not None]
     iters = [t["iter"] for t in trace]
-    toks = [t["tok_s"] for t in trace]
-    acc = [t["accepted"] for t in trace]
+    toks = [float(t["tok_s"]) for t in trace]
+    acc = [bool(t["accepted"]) for t in trace]
 
     best_so_far = []
     cur = 0.0
@@ -131,16 +131,20 @@ def plot_fig3_evolution_convergence(data: dict[str, Any], out_dir: Path) -> Path
             cur = v
         best_so_far.append(cur)
 
-    fig, ax = plt.subplots(figsize=(8.5, 4.6), dpi=300)
+    fig, ax = plt.subplots(figsize=(8.8, 4.8), dpi=300)
     ax.plot(iters, best_so_far, color="#2CA02C", linewidth=2.4, label="Verified Best (0% Flip, err < 1e-2)")
-    for i, v, ok, name in zip(iters, toks, acc, [t["name"] for t in trace]):
+    for i, v, ok, t in zip(iters, toks, acc, trace):
         ax.scatter([i], [v], s=85, zorder=5, color="#2CA02C" if ok else "#D62728", marker="o" if ok else "x")
-        ax.annotate(name, (i, v), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=7.5)
+        if t.get("m5_3trial_tok_s") is not None:
+            label = f"{t['name']}\n({v:.2f} evo / {t['m5_3trial_tok_s']:.2f} M5)"
+        else:
+            label = t["name"]
+        ax.annotate(label, (i, v), textcoords="offset points", xytext=(0, 8), ha="center", fontsize=7.5)
 
-    ax.set_xlabel("Evolution Iteration", fontweight="bold")
+    ax.set_xlabel("Evolution Iteration (iter 3 rejected at Stage 2 before decode)", fontweight="bold")
     ax.set_ylabel("End-to-End 7B Decode (tok/s)", fontweight="bold")
     ax.set_title("RQ4: Verified Autonomous Kernel Evolution on Tesla T4 (sm_75)", fontweight="bold")
-    ax.set_ylim(0, max(toks) * 1.25)
+    ax.set_ylim(0, max(toks) * 1.28)
     ax.grid(True, alpha=0.3)
     ax.legend(loc="lower right")
     plt.tight_layout()
@@ -152,22 +156,25 @@ def plot_fig3_evolution_convergence(data: dict[str, Any], out_dir: Path) -> Path
 
 def plot_fig4_speed_vs_drift_pareto(data: dict[str, Any], out_dir: Path) -> Path:
     trace = data["evolution_trace_sm75"]
-    fig, ax = plt.subplots(figsize=(8.5, 4.8), dpi=300)
+    fig, ax = plt.subplots(figsize=(8.8, 4.8), dpi=300)
 
     for t in trace:
         err = max(float(t["err"]), 1e-4)
-        tok_s = float(t["tok_s"])
+        gbps = float(t["gbps"])
+        tok_s = t.get("tok_s")
         ok = bool(t["accepted"])
         color = "#2CA02C" if ok else ("#FF7F0E" if err < 1.0 else "#D62728")
         marker = "o" if ok else "X"
-        ax.scatter([err], [tok_s], s=100, color=color, marker=marker, edgecolor="black", linewidth=0.6, zorder=5)
-        ax.annotate(f"{t['name']}\n({tok_s:.1f} tok/s)", (err, tok_s), textcoords="offset points", xytext=(6, 4), fontsize=7.5)
+        ax.scatter([err], [gbps], s=100, color=color, marker=marker, edgecolor="black", linewidth=0.6, zorder=5)
+        sub = f"{gbps:.1f} GB/s | {tok_s:.2f} tok/s" if tok_s is not None else f"{gbps:.1f} GB/s | S2 rejected"
+        ax.annotate(f"{t['name']}\n({sub})", (err, gbps), textcoords="offset points", xytext=(6, 4), fontsize=7.5)
 
     ax.axvline(1e-2, color="#D62728", linestyle="--", linewidth=1.8, label="Stage 2 FP32 Accuracy Gate (max_err < 1e-2)")
     ax.set_xscale("log")
     ax.set_xlabel("Max Absolute Error vs FP32 Reference (log scale)", fontweight="bold")
-    ax.set_ylabel("End-to-End 7B Decode Throughput (tok/s)", fontweight="bold")
-    ax.set_title("RQ4: Speed-vs-Drift Pareto Frontier (Verified vs Rejected Kernels)", fontweight="bold")
+    ax.set_ylabel("Measured Weighted GEMV HBM Bandwidth (GB/s)", fontweight="bold")
+    ax.set_title("RQ4: Bandwidth-vs-Drift Pareto Frontier (Verified vs Rejected Kernels)", fontweight="bold")
+    ax.set_ylim(0, max(float(t["gbps"]) for t in trace) * 1.22)
     ax.grid(True, which="both", alpha=0.25)
     ax.legend(loc="upper right", fontsize=8.5)
     plt.tight_layout()

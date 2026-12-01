@@ -50,34 +50,34 @@
   <line x1="576" y1="84" x2="576" y2="254" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="4 4" opacity="0.85"/>
   <text x="572" y="94" text-anchor="end" fill="#f59e0b" font-size="9.5" font-weight="700" class="mono">240 GB/s STREAM</text>
 
-  <!-- Row 1: Baseline (126.0 / 240 * 380 = 199.5px) -->
+  <!-- Row 1: Baseline (122.4 / 240 * 380 = 193.8px) -->
   <text x="30" y="116" fill="#9ca3af" font-size="11.5" font-weight="600" class="sans">M3 Baseline (w4a16_gemv)</text>
   <rect x="196" y="102" width="380" height="20" rx="4" fill="#161b22"/>
-  <rect x="196" y="102" width="200" height="20" rx="4" fill="#475569"/>
-  <text x="404" y="116" fill="#cbd5e1" font-size="11" font-weight="600" class="mono">32.54 tok/s • 126.0 GB/s</text>
+  <rect x="196" y="102" width="194" height="20" rx="4" fill="#475569"/>
+  <text x="398" y="116" fill="#cbd5e1" font-size="11" font-weight="600" class="mono">32.54 tok/s • 122.4 GB/s</text>
 
-  <!-- Row 2: Hand-Tuned (162.9 / 240 * 380 = 257.9px) -->
+  <!-- Row 2: Hand-Tuned (161.3 / 240 * 380 = 255.4px) -->
   <text x="30" y="152" fill="#cbd5e1" font-size="11.5" font-weight="600" class="sans">Hand-Tuned (2-row/warp)</text>
   <rect x="196" y="138" width="380" height="20" rx="4" fill="#161b22"/>
-  <rect x="196" y="138" width="258" height="20" rx="4" fill="#2563eb"/>
-  <text x="462" y="152" fill="#93c5fd" font-size="11" font-weight="600" class="mono">42.89 tok/s • 162.9 GB/s</text>
+  <rect x="196" y="138" width="255" height="20" rx="4" fill="#2563eb"/>
+  <text x="459" y="152" fill="#93c5fd" font-size="11" font-weight="600" class="mono">42.89 tok/s • 161.3 GB/s</text>
 
-  <!-- Row 3: LLM-Optimized K=0 (190.1 / 240 * 380 = 301.0px) -->
+  <!-- Row 3: LLM-Optimized K=0 (178.0 / 240 * 380 = 281.8px) -->
   <text x="30" y="190" fill="#ffffff" font-size="11.5" font-weight="700" class="sans">LLM-Optimized (Fused K=0)</text>
   <rect x="196" y="176" width="380" height="22" rx="4" fill="#161b22" stroke="#10b981" stroke-width="0.8" stroke-opacity="0.5"/>
-  <rect x="196" y="176" width="301" height="22" rx="4" fill="url(#barWinner)" class="winner-glow"/>
-  <rect x="196" y="176" width="301" height="22" rx="4" fill="url(#shimmer)"/>
-  <text x="206" y="191" fill="#052e16" font-size="10.5" font-weight="800" class="mono">46.15 tok/s • 190.1 GB/s (79.2% STREAM)</text>
+  <rect x="196" y="176" width="282" height="22" rx="4" fill="url(#barWinner)" class="winner-glow"/>
+  <rect x="196" y="176" width="282" height="22" rx="4" fill="url(#shimmer)"/>
+  <text x="206" y="191" fill="#052e16" font-size="10.5" font-weight="800" class="mono">47.31 tok/s • 178.0 GB/s (74.2% STREAM)</text>
 
-  <!-- Row 4: LLM-Optimized K=3 Steered (189.0 / 240 * 380 = 299.2px) -->
+  <!-- Row 4: LLM-Optimized K=3 Steered (176.5 / 240 * 380 = 279.5px) -->
   <text x="30" y="228" fill="#e0f2fe" font-size="11.5" font-weight="700" class="sans">LLM-Optimized (K=3 Steered)</text>
   <rect x="196" y="214" width="380" height="22" rx="4" fill="#161b22" stroke="#38bdf8" stroke-width="0.8" stroke-opacity="0.5"/>
-  <rect x="196" y="214" width="299" height="22" rx="4" fill="url(#barSteered)"/>
-  <rect x="196" y="214" width="299" height="22" rx="4" fill="url(#shimmer)"/>
-  <text x="206" y="229" fill="#082f49" font-size="10.5" font-weight="800" class="mono">45.88 tok/s • 189.0 GB/s (+0.59% cost)</text>
+  <rect x="196" y="214" width="280" height="22" rx="4" fill="url(#barSteered)"/>
+  <rect x="196" y="214" width="280" height="22" rx="4" fill="url(#shimmer)"/>
+  <text x="206" y="229" fill="#082f49" font-size="10.5" font-weight="800" class="mono">46.92 tok/s • 176.5 GB/s (+0.82% cost)</text>
 
   <!-- Bottom note inside left panel -->
-  <text x="30" y="258" fill="#64748b" font-size="10" class="mono">Synthesized by gemini-3-flash-preview • 128-bit uint4 loads • 4 rows/warp • 1.42x vs baseline</text>
+  <text x="30" y="258" fill="#64748b" font-size="10" class="mono">Synthesized by gemini-3-flash-preview • 128-bit uint4 loads • 4 rows/warp • 1.45x vs baseline</text>
 
   <!-- Right Panel: 4-Stage Gatekeeper Cards -->
   <rect x="626" y="52" width="278" height="218" rx="8" fill="#0b1018" stroke="#21262d" stroke-width="1"/>

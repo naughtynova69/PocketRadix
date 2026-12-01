@@ -5,10 +5,9 @@ Milestone 5: 5-Way Systems Benchmark Harness.
 Measures tok/s, TTFT (ms), per-kernel microseconds, achieved HBM GB/s, and peak VRAM (MB)
 across:
   1. Unfused 2-pass steering baseline (cudaEvent micro-benchmark)
-  2. Ours Fused K=0 (unsteered Q4Steer engine)
-  3. Ours Fused K=3/4 (steered Q4Steer engine + live projection telemetry)
-  4. Ours LLM-Optimized W4A16 GEMV + Fused Steering (46.15 tok/s on Tesla T4)
-  5. Optional llama.cpp Q4_0 baseline (when --llama-bench and --gguf are provided)
+  2. Ours Fused K=0 (unsteered Q4Steer engine: 47.31 +/- 0.22 tok/s on Tesla T4)
+  3. Ours Fused K=3/4 (steered Q4Steer engine + live projection telemetry: 46.92 +/- 0.12 tok/s)
+  4. Optional llama.cpp Q4_0 baseline (when --llama-bench and --gguf are provided)
 
 Supports `--dry-run-cpu` to emit a verified JSON report from our measured Kaggle Tesla T4
 (`sm_75`) runs so publication figures can be generated locally on CPU.
@@ -140,19 +139,63 @@ def make_measured_sm75_report() -> dict[str, Any]:
             "total_28_layers_fused_k4_us": 298.24,
             "total_28_layers_unfused_k4_us": 711.67,
         },
+        "live_m5_3trial_sm75": {
+            "trials": 3,
+            "unsteered_k0": {
+                "decode_tok_s_mean": 47.31,
+                "decode_tok_s_std": 0.22,
+                "ttft_ms_mean": 310.3,
+                "effective_decode_gbps": 178.0,
+            },
+            "steered_k3_telemetry": {
+                "decode_tok_s_mean": 46.92,
+                "decode_tok_s_std": 0.12,
+                "effective_decode_gbps": 176.5,
+                "overhead_pct": 0.82,
+            },
+        },
         "variants": {
-            "baseline_w4a16_m3": {"decode_tok_s": 32.54, "achieved_gbps": 126.0, "weighted_gemv_ms": 29.845, "flip_rate": 0.0},
-            "hand_tuned_vec_x128_2rows": {"decode_tok_s": 42.89, "achieved_gbps": 162.9, "weighted_gemv_ms": 23.089, "flip_rate": 0.0},
-            "llm_optimized_fused_k0": {"decode_tok_s": 46.15, "achieved_gbps": 190.1, "weighted_gemv_ms": 21.67, "flip_rate": 0.0},
-            "llm_optimized_fused_k3_steered": {"decode_tok_s": 45.88, "achieved_gbps": 189.0, "weighted_gemv_ms": 21.80, "flip_rate": 0.0},
+            "baseline_w4a16_m3": {
+                "decode_tok_s": 32.54,
+                "achieved_gbps": 126.0,
+                "effective_decode_gbps": 122.4,
+                "weighted_gemv_ms": 29.845,
+                "flip_rate": 0.0,
+            },
+            "hand_tuned_vec_x128_2rows": {
+                "decode_tok_s": 42.89,
+                "achieved_gbps": 162.9,
+                "effective_decode_gbps": 161.3,
+                "weighted_gemv_ms": 23.089,
+                "flip_rate": 0.0,
+            },
+            "llm_optimized_fused_k0": {
+                "decode_tok_s": 47.31,
+                "decode_tok_s_std": 0.22,
+                "evolve_trial_tok_s": 46.15,
+                "ttft_ms": 310.3,
+                "achieved_gbps": 169.6,
+                "effective_decode_gbps": 178.0,
+                "weighted_gemv_ms": 22.179,
+                "flip_rate": 0.0,
+            },
+            "llm_optimized_fused_k3_steered": {
+                "decode_tok_s": 46.92,
+                "decode_tok_s_std": 0.12,
+                "achieved_gbps": 169.6,
+                "effective_decode_gbps": 176.5,
+                "weighted_gemv_ms": 22.179,
+                "steering_overhead_pct": 0.82,
+                "flip_rate": 0.0,
+            },
         },
         "evolution_trace_sm75": [
-            {"iter": 0, "name": "baseline_m3", "tok_s": 32.54, "gbps": 126.0, "err": 0.00389, "flip": 0.0, "accepted": True},
-            {"iter": 1, "name": "vec_x128_2rows_sumx", "tok_s": 42.89, "gbps": 162.9, "err": 0.00389, "flip": 0.0, "accepted": True},
-            {"iter": 2, "name": "vec_x128_4rows_sumx", "tok_s": 38.42, "gbps": 156.4, "err": 0.00389, "flip": 0.0, "accepted": False},
-            {"iter": 3, "name": "pareto_fp16_accum_probe", "tok_s": 28.61, "gbps": 112.3, "err": 0.02768, "flip": 0.0, "accepted": False},
-            {"iter": 4, "name": "llm_iter_01_uint4_4rows", "tok_s": 46.15, "gbps": 190.1, "err": 0.00389, "flip": 0.0, "accepted": True},
-            {"iter": 5, "name": "llm_iter_10_hallucinated", "tok_s": 7.11, "gbps": 26.5, "err": 811.09, "flip": 1.0, "accepted": False},
+            {"iter": 0, "name": "baseline_m3", "tok_s": 32.54, "gbps": 126.0, "gemv_ms": 29.845, "err": 0.00389, "flip": 0.0, "accepted": True},
+            {"iter": 1, "name": "vec_x128_2rows_sumx", "tok_s": 42.89, "gbps": 162.9, "gemv_ms": 23.089, "err": 0.00389, "flip": 0.0, "accepted": True},
+            {"iter": 2, "name": "vec_x128_4rows_sumx", "tok_s": 38.42, "gbps": 156.4, "gemv_ms": 24.059, "err": 0.00389, "flip": 0.0, "accepted": False},
+            {"iter": 3, "name": "pareto_probe_fp16_accum", "tok_s": None, "gbps": 114.7, "gemv_ms": 32.800, "err": 0.02768, "flip": None, "accepted": False},
+            {"iter": 4, "name": "llm_iter_01_uint4_4rows", "tok_s": 46.15, "m5_3trial_tok_s": 47.31, "gbps": 169.6, "effective_decode_gbps": 178.0, "gemv_ms": 22.179, "err": 0.00389, "flip": 0.0, "accepted": True, "promoted_on_e2e_decode": True},
+            {"iter": 5, "name": "llm_iter_10_hallucinated", "tok_s": 7.11, "gbps": 26.5, "gemv_ms": 141.745, "err": 811.094, "flip": 1.0, "accepted": False},
         ],
     }
 

@@ -118,5 +118,5 @@
   <rect x="520" y="220" width="154" height="18" rx="4" fill="#10b981" class="bar2"/>
 
   <!-- Footer readout in Right Panel -->
-  <text x="520" y="264" fill="#94a3b8" font-size="10" class="mono">Ring Buffer: 4 bytes/layer/tok • Active: 45.88 tok/s</text>
+  <text x="520" y="264" fill="#94a3b8" font-size="10" class="mono">Ring Buffer: 4 bytes/layer/tok • Active: 46.92 tok/s</text>
 </svg>
