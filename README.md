@@ -1,20 +1,51 @@
-# Q4Steer: Subspace-Fused Quantized Inference
+<div align="center">
 
-**Zero-Overhead Multi-Axis Alignment Control, Quantization-Drift Mitigation, and Verified Autonomous Kernel Synthesis for Local LLMs**
+<img src="https://capsule-render.vercel.app/api?type=waving&color=0:0f172a,50:1e3a8a,100:06b6d4&height=210&section=header&text=Q4Steer%20%E2%80%A2%20Meteor&fontSize=52&fontColor=ffffff&fontAlignY=38&desc=Subspace-Fused%20Quantized%20Inference%20%7C%2047.31%20tok%2Fs%20on%20Tesla%20T4&descAlignY=62&descSize=16&animation=fadeIn" alt="Q4Steer Meteor Banner" width="100%" />
 
-[![Paper](https://img.shields.io/badge/Paper-PAPER.md-1d4ed8?style=flat-square)](paper/PAPER.md)
-[![LaTeX](https://img.shields.io/badge/Manuscript-IEEEtran-0f766e?style=flat-square)](paper/main.tex)
-[![Demo](https://img.shields.io/badge/Web%20Demo-Vercel-0f172a?style=flat-square)](https://q4-steer-demo.vercel.app)
-[![CUDA](https://img.shields.io/badge/CUDA-sm__75%20%7C%20sm__89-334155?style=flat-square)](#build--reproducibility)
-[![License](https://img.shields.io/badge/License-Apache%202.0-b45309?style=flat-square)](LICENSE)
+<table>
+  <tr>
+    <td align="center" width="176">
+      <img src="assets/q4steer_mascot.png" width="152" height="152" alt="Q4Steer Whale-Girl Mascot" />
+      <br/>
+      <code>Q4STEER // UNIT-04</code>
+    </td>
+    <td align="left">
+      <h3>Zero-Overhead Multi-Axis Alignment Control, Quantization-Drift Mitigation &amp; Verified Autonomous Kernel Synthesis</h3>
+      <p>
+        <img src="https://readme-typing-svg.demolab.com?font=JetBrains+Mono&weight=600&size=15&duration=2600&pause=1100&color=38BDF8&vCenter=true&width=640&height=32&lines=%3E+47.31+tok%2Fs+W4A16+Decode+on+Tesla+T4+(178.0+GB%2Fs+E2E);%3E+100%2F100+Exact+Greedy+Logit+Parity+(0.0%25+Flip+Rate);%3E+Single-Pass+Rank-3+Steering%3A+%2B0.82%25+Overhead+(2.39x+Faster);%3E+Zero+External+C%2B%2B%2FCUDA+Runtime+Dependencies" alt="Live Terminal Metrics" />
+      </p>
+      <p>
+        A zero-dependency <b>C++17 / CUDA W4A16 inference engine</b> and research toolkit for <code>Qwen2.5-Coder-7B-Instruct</code> (drop-in compatible with <code>Qwen2.5-Coder-7B-Abliterated</code> and <code>DeepHat V2 / WhiteRabbitNeo 7B</code>). Fuses rank-<em>k</em> orthonormal steering, threshold gating, per-layer telemetry, and RMSNorm into a single HBM pass on one <code>4.514 GiB</code> checkpoint.
+      </p>
+    </td>
+  </tr>
+</table>
 
-[Key Results](#key-results) · [Mathematical Formulation](#mathematical-formulation) · [Benchmarks & Figures](#benchmarks--figures) · [System Architecture](#system-architecture) · [Build & Reproducibility](#build--reproducibility) · [Citation](#citation)
+<p>
+  <a href="#benchmarks--figures"><img src="https://img.shields.io/badge/Tesla%20T4-47.31%20tok%2Fs-10b981?style=for-the-badge&logo=nvidia&logoColor=white" alt="Tesla T4 47.31 tok/s" /></a>
+  <a href="#benchmarks--figures"><img src="https://img.shields.io/badge/Logit%20Parity-100%2F100%20(0%25%20Flip)-2563eb?style=for-the-badge" alt="100/100 Logit Parity" /></a>
+  <a href="#benchmarks--figures"><img src="https://img.shields.io/badge/Steer%20Overhead-%2B0.82%25%20(2.39x%20Faster)-06b6d4?style=for-the-badge" alt="+0.82% Steering Overhead" /></a>
+  <a href="https://q4-steer-demo.vercel.app"><img src="https://img.shields.io/badge/Web%20Demo-Live%20on%20Vercel-0f172a?style=for-the-badge&logo=vercel&logoColor=white" alt="Live Web Demo on Vercel" /></a>
+  <a href="paper/PAPER.md"><img src="https://img.shields.io/badge/Paper-IEEEtran%20%7C%20MD-6366f1?style=for-the-badge" alt="Research Paper" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-f59e0b?style=for-the-badge" alt="Apache 2.0 License" /></a>
+</p>
 
----
+<p>
+  <a href="#key-results"><b>Key Results</b></a> &bull;
+  <a href="#mathematical-formulation"><b>Math &amp; Kernel</b></a> &bull;
+  <a href="#benchmarks--figures"><b>Benchmarks</b></a> &bull;
+  <a href="#system-architecture"><b>Architecture</b></a> &bull;
+  <a href="#build--reproducibility"><b>Build &amp; CLI</b></a> &bull;
+  <a href="#citation"><b>Citation</b></a>
+</p>
 
-`q4steer` is a zero-dependency **C++17 / CUDA W4A16 inference engine** and research toolkit targeting `Qwen2.5-Coder-7B-Instruct` (drop-in compatible with `Qwen2.5-Coder-7B-Abliterated` and `DeepHat V2 / WhiteRabbitNeo 7B`). It fuses rank-$k$ ($k \le 4$) orthonormal multi-axis activation steering, threshold gating, per-layer scalar projection telemetry, and RMSNorm into a **single HBM read/write pass**, eliminates 4-bit quantization steering drift via quantization-matched subspace extraction, and accelerates batch-1 decode via a 4-stage verified kernel synthesis loop.
+<p>
+  <img src="https://skillicons.dev/icons?i=cpp,py,pytorch,linux,bash,git,vercel&theme=dark" alt="Tech Stack: C++, Python, PyTorch, Linux, Bash, Git, Vercel" />
+</p>
 
----
+</div>
+
+<img src="assets/divider.svg" width="100%" alt="" />
 
 ## Key Results
 
@@ -32,7 +63,7 @@ All live GPU measurements below were collected on an **NVIDIA Tesla T4 (`sm_75`,
 > - **Ada Lovelace (`sm_89` / L4):** All 6 CUDA kernels, `q4steer`, and `q4steer_server` cross-compile cleanly under `nvcc -arch=sm_89` with `0` errors, `0` warnings, and `0` register spills. Live runtime profiling on physical L4 hardware, full `llama.cpp` throughput comparisons, and live GPU behavioral sweeps (`HumanEval+`/`MBPP+` & CWE false-refusal rate via `benchmarks/run_eval_suite.py`) are pending GPU quota.
 > - **Hosted Web Demo ([q4-steer-demo.vercel.app](https://q4-steer-demo.vercel.app)):** Vercel deployments have no GPU, so the hosted demo serves recorded Tesla T4 telemetry and slider-interpolated responses by default unless `Q4STEER_BACKEND_URL` points to a live `q4steer_server` instance.
 
----
+<img src="assets/divider.svg" width="100%" alt="" />
 
 ## Mathematical Formulation
 
@@ -66,8 +97,6 @@ h' = h + \sum_{j=1}^{k} c_j u_{\ell,j}, \qquad
 \operatorname{RMSNorm}(h') = h' \cdot \operatorname{rsqrt}\!\left(\frac{\max\!\left(0,\; \|h'\|_2^2\right)}{d} + \epsilon\right) \odot \gamma
 ```
 
-Optionally, scalar projections $p_j$ ($4\,\text{bytes/layer/token}$ per active vector entry) are exported to a GPU telemetry ring buffer.
-
 ### W4A16 Algebraic Zero-Point Factoring
 
 Inside `engine/kernels/w4a16_gemv.cu`, each group of $G = 128$ asymmetric INT4 weights with scale $s_g$ and zero-point $z_g$ avoids per-weight subtraction in inner loops by factoring $\sum x_i$:
@@ -80,25 +109,29 @@ Inside `engine/kernels/w4a16_gemv.cu`, each group of $G = 128$ asymmetric INT4 w
   <img src="assets/single_pass_kernel.svg" width="100%" alt="Single-Pass Rank-k Orthonormal Steering + RMSNorm Kernel Dataflow" />
 </p>
 
----
+<img src="assets/divider.svg" width="100%" alt="" />
 
 ## Benchmarks & Figures
+
+<p align="center">
+  <img src="assets/roofline_hud.svg" width="100%" alt="Tesla T4 Roofline and 4-Stage Gatekeeper HUD" />
+</p>
 
 <table>
   <tr>
     <td align="center" width="50%">
       <img src="results/figures/fig1_roofline.png" alt="Tesla T4 Roofline and Throughput" width="100%" />
-      <br/><sub><b>Figure 1.</b> Effective end-to-end decode HBM bandwidth (122.4 $\rightarrow$ 178.0 GB/s) and 7B decode throughput (32.54 $\rightarrow$ 47.31 tok/s) against Tesla T4 limits.</sub>
+      <br/><sub><b>Figure 1.</b> Effective end-to-end decode HBM bandwidth (122.4 &rarr; 178.0 GB/s) and 7B decode throughput (32.54 &rarr; 47.31 tok/s) against Tesla T4 limits.</sub>
     </td>
     <td align="center" width="50%">
       <img src="results/figures/fig2_fusion_overhead.png" alt="Single-Pass Fusion Overhead" width="100%" />
-      <br/><sub><b>Figure 2.</b> RQ1 per-layer and 28-layer latency: single-pass Rank-4 fusion + telemetry (10.651 µs) vs. two-pass unfused baseline (25.417 µs, 2.39× speedup).</sub>
+      <br/><sub><b>Figure 2.</b> RQ1 per-layer and 28-layer latency: single-pass Rank-4 fusion + telemetry (10.651 &mu;s) vs. two-pass unfused baseline (25.417 &mu;s, 2.39&times; speedup).</sub>
     </td>
   </tr>
   <tr>
     <td align="center" width="50%">
       <img src="results/figures/fig3_evolution_convergence.png" alt="Autonomous Kernel Evolution Convergence" width="100%" />
-      <br/><sub><b>Figure 3.</b> RQ4 verified kernel evolution across measured end-to-end decode iterations on Tesla T4 ($\mathrm{sm\_75}$).</sub>
+      <br/><sub><b>Figure 3.</b> RQ4 verified kernel evolution across measured end-to-end decode iterations on Tesla T4 (<code>sm_75</code>).</sub>
     </td>
     <td align="center" width="50%">
       <img src="results/figures/fig4_speed_vs_drift_pareto.png" alt="Bandwidth vs Drift Pareto Frontier" width="100%" />
@@ -140,7 +173,7 @@ Inside `engine/kernels/w4a16_gemv.cu`, each group of $G = 128$ asymmetric INT4 w
 | `__shared__` barrier trials | `7.98–28.29` | `33.034–126.631` / `29.7–113.9` | — | `0.00389` | `0.0%` | **Rejected (Stage 4):** Regressed BW |
 | `llm_iter_10_hallucinated` | `7.11` | `141.745` / `26.5` | — | `811.094` | `100.0%` | **Rejected (Stages 2–4)** |
 
----
+<img src="assets/divider.svg" width="100%" alt="" />
 
 ## System Architecture
 
@@ -181,117 +214,66 @@ Inside `engine/kernels/w4a16_gemv.cu`, each group of $G = 128$ asymmetric INT4 w
 
 </details>
 
----
+<img src="assets/divider.svg" width="100%" alt="" />
 
 ## Build & Reproducibility
 
 ### 1. Python Environment (`uv`)
 
-Requires Python 3.11+ and [`uv`](https://docs.astral.sh/uv/):
-
 ```bash
-uv sync                        # Core tooling (NumPy, SciPy, Matplotlib, tests, demo UI)
+uv sync                                 # Core tooling (NumPy, SciPy, Matplotlib, tests, demo UI)
 uv sync --extra gpu --extra optimizer   # Optional GPU prep (PyTorch, Transformers) & LLM optimizer
 ```
 
 ### 2. Local CPU Verification (No GPU Required)
 
 ```bash
-# Generate deterministic FP32 fixtures, test .q4steer exporter, and run synthetic drift check
 uv run python prep/generate_test_fixtures.py
 uv run python prep/test_export_q4steer.py
 uv run python prep/extract_subspace.py --dry-run-synthetic --out-dir results/subspace_dryrun
-
-# Optimizer unit tests & CPU simulation
 uv run python optimizer/test_evolve_kernels.py
 uv run python optimizer/evolve_kernels.py --dry-run-cpu --out-dir results/evolve_dryrun
-
-# Regenerate systems JSON, SVG assets, 300-DPI paper figures, and web UI tests
 uv run python benchmarks/run_systems_bench.py --dry-run-cpu --out results/systems_bench_sm75.json
 uv run python benchmarks/generate_readme_assets.py
 uv run python benchmarks/plot_results.py --systems-json results/systems_bench_sm75.json --out-dir results/figures
 uv run python benchmarks/test_dual_mode_demo.py
-
-# Pure C++17 CPU parity tests (Linux / WSL / macOS with g++ & make)
 make -C engine test-cpu
 ```
 
 ### 3. CUDA Build & End-to-End GPU Pipeline
 
-One-click cloud notebooks are available for Kaggle T4 ([`notebooks/kaggle_t4_runner.ipynb`](notebooks/kaggle_t4_runner.ipynb)) and Google Colab L4 ([`notebooks/colab_l4_runner.ipynb`](notebooks/colab_l4_runner.ipynb)).
+One-click cloud notebooks: Kaggle T4 ([`notebooks/kaggle_t4_runner.ipynb`](notebooks/kaggle_t4_runner.ipynb)) and Google Colab L4 ([`notebooks/colab_l4_runner.ipynb`](notebooks/colab_l4_runner.ipynb)).
 
 ```bash
-# Cross-compile all 6 CUDA kernels, CLI, server, and test suites for sm_75 & sm_89
 make -C engine verify-compile
 make -C engine test-gpu ARCH=sm_75
 
-# 1. Extract FP16 & W4A16 subspaces and measure angular drift (RQ2, < 1.5 GB VRAM)
-uv run python prep/extract_subspace.py \
-    --model Qwen/Qwen2.5-Coder-7B-Instruct \
-    --prompts prep/contrastive_prompts.json \
-    --mode both \
-    --out-dir results/subspace
-
-# 2. Export 4.514 GiB .q4steer binary
-uv run python prep/export_q4steer.py \
-    --model Qwen/Qwen2.5-Coder-7B-Instruct \
-    --subspace results/subspace/subspace_w4a16.npz \
-    --out model.q4steer
-
-# 3. Verify 100-token greedy logit parity against HuggingFace W4A16
-uv run python prep/verify_logit_parity.py \
-    --model Qwen/Qwen2.5-Coder-7B-Instruct \
-    --engine-bin engine/bin/sm_75/q4steer \
-    --q4steer model.q4steer \
-    --num-tokens 100 \
-    --ref-cache hf_w4a16_ref.npz
-
-# 4. Run 4-stage autonomous kernel synthesis (builtin-mutations or gemini/openai/anthropic)
-uv run python optimizer/evolve_kernels.py \
-    --arch sm_75 \
-    --provider builtin-mutations \
-    --include-drift-probe \
-    --q4steer model.q4steer \
-    --ref-cache hf_w4a16_ref.npz \
-    --out-dir results/evolve_sm75
-
-# 5. Live 3-trial systems benchmark (K=0 vs. K=3 + telemetry)
-uv run python benchmarks/run_systems_bench.py \
-    --arch sm_75 \
-    --engine-bin engine/bin/sm_75/q4steer \
-    --q4steer model.q4steer \
-    --trials 3 \
-    --out results/systems_bench_sm75.json
+uv run python prep/extract_subspace.py --model Qwen/Qwen2.5-Coder-7B-Instruct --prompts prep/contrastive_prompts.json --mode both --out-dir results/subspace
+uv run python prep/export_q4steer.py --model Qwen/Qwen2.5-Coder-7B-Instruct --subspace results/subspace/subspace_w4a16.npz --out model.q4steer
+uv run python prep/verify_logit_parity.py --model Qwen/Qwen2.5-Coder-7B-Instruct --engine-bin engine/bin/sm_75/q4steer --q4steer model.q4steer --num-tokens 100 --ref-cache hf_w4a16_ref.npz
+uv run python optimizer/evolve_kernels.py --arch sm_75 --provider builtin-mutations --include-drift-probe --q4steer model.q4steer --ref-cache hf_w4a16_ref.npz --out-dir results/evolve_sm75
+uv run python benchmarks/run_systems_bench.py --arch sm_75 --engine-bin engine/bin/sm_75/q4steer --q4steer model.q4steer --trials 3 --out results/systems_bench_sm75.json
 ```
 
 ### 4. Inference CLI, POSIX HTTP Server & Web Demo
 
 ```bash
-# Direct CLI inference with per-layer telemetry dump
-./engine/bin/sm_75/q4steer \
-    --model model.q4steer \
-    --prompt-tokens 151644,872,198,7985,151645,198,151644,77091,198 \
-    --max-new-tokens 64 \
-    --alpha 1.0,0.5,0.25,0.0 \
-    --mode suppress,amplify,amplify,off \
-    --dump-telemetry telemetry.bin \
-    --bench
+./engine/bin/sm_75/q4steer --model model.q4steer --prompt-tokens 151644,872,198,7985,151645,198,151644,77091,198 --max-new-tokens 64 --alpha 1.0,0.5,0.25,0.0 --mode suppress,amplify,amplify,off --dump-telemetry telemetry.bin --bench
 
-# Launch zero-dependency HTTP/1.1 inference server + interactive Web UI
 ./engine/bin/sm_75/q4steer_server --model model.q4steer --port 8080
 uv run python benchmarks/dual_mode_demo.py --backend-url http://127.0.0.1:8080 --port 7860
 
-# Or preview the UI locally without a GPU:
+# Local CPU UI preview (no GPU required):
 uv run python benchmarks/dual_mode_demo.py --demo-mock --port 7860
 ```
 
----
+<img src="assets/divider.svg" width="100%" alt="" />
 
 ## Repository Layout
 
 ```text
 .
-├── assets/          # Vector-path academic diagrams (single_pass_kernel.svg, architecture_overview.svg)
+├── assets/          # Whale-girl mascot emblem + dark-mode vector-path SVGs (0 <text> tags)
 ├── benchmarks/      # Systems/eval suites, 300-DPI plotter, SVG generator, dual-mode demo UI
 ├── engine/          # Zero-dependency C++17 / CUDA runtime (6 kernels, loader, model, CLI, HTTP server, tests)
 ├── notebooks/       # Kaggle T4 (sm_75) and Colab L4 (sm_89) runner notebooks
@@ -313,3 +295,7 @@ uv run python benchmarks/dual_mode_demo.py --demo-mock --port 7860
   url    = {https://github.com/naughtynova69/q4-steer}
 }
 ```
+
+<div align="center">
+  <img src="https://capsule-render.vercel.app/api?type=waving&color=0:06b6d4,50:1e3a8a,100:0f172a&height=100&section=footer" alt="Footer Banner" width="100%" />
+</div>
