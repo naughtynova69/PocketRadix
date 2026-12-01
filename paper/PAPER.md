@@ -34,7 +34,7 @@ This paper addresses all three challenges in a unified, zero-dependency C++17/CU
 
 To eliminate external runtime dependencies (no PyTorch, LibTorch, ONNX, cuBLAS, or cuDNN), we define a contiguous, memory-mappable binary format (`.q4steer`) specified in `engine/include/q4steer_format.h`:
 
-- **Header:** 4-byte magic (`"Q4ST"`), format version, and exact model geometry struct (`Qwen2.5-Coder-7B-Instruct`: $L=28$, $d=3584$, $Q=28$, $KV=4$ [7:1 GQA], $\text{head\_dim}=128$, $\text{intermediate}=18944$, $\text{vocab}=152064$, $\theta_{\text{RoPE}}=10^6$, $\epsilon=10^{-6}$, QKV biases enabled).
+- **Header:** 4-byte magic (`"Q4ST"`), format version, and exact model geometry struct (`Qwen2.5-Coder-7B-Instruct`: $L=28$, $d=3584$, $Q=28$, $KV=4$ [7:1 GQA], `head_dim = 128`, `intermediate = 18944`, `vocab = 152064`, $\theta_{\mathrm{RoPE}} = 10^6$, $\epsilon = 10^{-6}$, QKV biases enabled).
 - **Quantization Metadata:** Group-wise asymmetric Round-to-Nearest (RTN) W4A16 with `group_size = 128`, storing packed `uint32` INT4 nibbles alongside `FP16` scales and `FP16` zero-points.
 - **Steering Subspace Table:** Per-layer rank-$k$ orthonormal `FP16` basis matrices $U_l \in \mathbb{R}^{k \times d}$ ($k \le 4$) and calibrated scalar thresholds $\tau_{l,j}$. For `Qwen2.5-Coder-7B-Instruct`, the entire `.q4steer` file is **`4.514 GiB`** (`layer_stride = 123,829,248 B`), while the steering subspaces occupy only **`588.0 KB`** ($k=3$) or **`784.0 KB`** ($k=4$)—less than **`0.02%`** of total model size.
 - **Contiguous Layer Weights:** Layer-ordered packed weights and norms enabling single-allocation GPU loading.
@@ -42,30 +42,48 @@ To eliminate external runtime dependencies (no PyTorch, LibTorch, ONNX, cuBLAS, 
 ### 2.2 Single-Pass Rank-$k$ Orthonormal Steering + RMSNorm
 
 In a standard Transformer block, the post-attention or post-MLP residual update computes:
-$$h = x + \Delta x, \qquad \text{RMSNorm}(h) = \frac{h}{\sqrt{\frac{1}{d}\|h\|_2^2 + \epsilon}} \odot \gamma$$
+
+```math
+h = x + \Delta x, \qquad \operatorname{RMSNorm}(h) = \frac{h}{\sqrt{\frac{1}{d}\|h\|_2^2 + \epsilon}} \odot \gamma
+```
 
 When steering along $k \le 4$ behavioral axes $U_l = [u_1, \dots, u_k] \in \mathbb{R}^{d \times k}$, an unfused implementation must: (1) write $h$ to global memory, (2) read $h$ to compute projections $p_j = \langle h, u_j \rangle$, (3) write the steered state $h' = h + \sum_{j=1}^k c_j u_j$ to global memory, and (4) read $h'$ again to compute $\|h'\|_2^2$ and normalize.
 
 #### Theorem (Single-Pass Orthonormal Norm Identity)
 Let $U_l = [u_1, \dots, u_k]$ be strictly orthonormal such that $U_l^\top U_l = I_k$ (i.e., $\langle u_i, u_j \rangle = \delta_{ij}$), enforced offline via Gram–Schmidt orthonormalization. Given $h = x + \Delta x$, projections $p_j = \langle h, u_j \rangle$, and signed gated coefficients $c_j \in \mathbb{R}$, the squared $L_2$ norm of the steered hidden state $h' = h + \sum_{j=1}^k c_j u_j$ is given exactly by:
 
-$$\|h'\|_2^2 = \left\|h + \sum_{j=1}^k c_j u_j\right\|_2^2 = \|h\|_2^2 + 2\sum_{j=1}^k c_j \langle h, u_j \rangle + \sum_{i=1}^k \sum_{j=1}^k c_i c_j \underbrace{\langle u_i, u_j \rangle}_{\delta_{ij}}$$
+```math
+\|h'\|_2^2 = \left\|h + \sum_{j=1}^k c_j u_j\right\|_2^2 = \|h\|_2^2 + 2\sum_{j=1}^k c_j \langle h, u_j \rangle + \sum_{i=1}^k \sum_{j=1}^k c_i c_j \underbrace{\langle u_i, u_j \rangle}_{\delta_{ij}}
+```
 
-$$\|h'\|_2^2 = \|h\|_2^2 + \sum_{j=1}^k \left(2 c_j p_j + c_j^2\right)$$
+```math
+\|h'\|_2^2 = \|h\|_2^2 + \sum_{j=1}^k \left(2 c_j p_j + c_j^2\right)
+```
 
 #### Proof & Gated Control Modes
 Because all cross-terms $c_i c_j \langle u_i, u_j \rangle$ vanish for $i \neq j$, a single warp/block reduction over $h$ simultaneously accumulates $\|h\|_2^2$ and the $k$ scalar dot products $p_1, \dots, p_k$ in `FP32` registers. The block then evaluates the gated coefficients $c_j$ in shared memory:
 
 - **Thresholded Suppression (Clamping):**
-  $$c_j = \begin{cases} -\alpha_j p_j & \text{if } p_j > \tau_j \\ 0 & \text{otherwise} \end{cases}$$
+
+```math
+c_j = \begin{cases} -\alpha_j p_j & \text{if } p_j > \tau_j \\ 0 & \text{otherwise} \end{cases}
+```
+
 - **Directional Amplification:**
-  $$c_j = +\alpha_j$$
 
-Finally, the kernel computes the inverse RMS scalar directly from the identity without a second global memory read of $h'$:
+```math
+c_j = +\alpha_j
+```
 
-$$\text{inv\_rms} = \operatorname{rsqrt}\!\left(\frac{\max\!\left(0,\; \|h\|_2^2 + \sum_{j=1}^k (2 c_j p_j + c_j^2)\right)}{d} + \epsilon\right)$$
+Finally, the kernel computes the inverse RMS scalar $s$ directly from the identity without a second global memory read of $h'$:
 
-$$\text{norm\_out} = \left(h + \sum_{j=1}^k c_j u_j\right) \cdot \text{inv\_rms} \odot \gamma$$
+```math
+s = \operatorname{rsqrt}\!\left(\frac{\max\!\left(0,\; \|h\|_2^2 + \sum_{j=1}^k (2 c_j p_j + c_j^2)\right)}{d} + \epsilon\right)
+```
+
+```math
+y_{\mathrm{norm}} = \left(h + \sum_{j=1}^k c_j u_j\right) \cdot s \odot \gamma
+```
 
 Optionally, the scalar projections $p_j$ are written to a lightweight GPU telemetry ring buffer at negligible cost, enabling real-time behavioral monitoring per layer and per token. All activation storage uses `FP16` (`__half` / `__half2`) with `FP32` accumulation for full compatibility with `sm_75` (which lacks native `BF16` Tensor Cores) and `sm_89`.
 
@@ -91,7 +109,7 @@ To optimize the primary decode bottleneck—`w4a16_gemv.cu`—without sacrificin
 
 ## 3. Experimental Setup
 
-- **Model:** `Qwen2.5-Coder-7B-Instruct` ($L=28$, $d=3584$, $Q=28$, $KV=4$, $\text{head\_dim}=128$, $\text{intermediate}=18944$, $\text{vocab}=152064$).
+- **Model:** `Qwen2.5-Coder-7B-Instruct` ($L=28$, $d=3584$, $Q=28$, $KV=4$, `head_dim = 128`, `intermediate = 18944`, `vocab = 152064`).
 - **Primary Runtime Hardware:** NVIDIA Tesla T4 (`sm_75`, Turing, 16 GB GDDR6 VRAM, 300 GB/s peak bandwidth, 4 MB L2 cache), CUDA 13.0.
 - **Secondary Cross-Compile Target:** NVIDIA L4 (`sm_89`, Ada Lovelace, 24 GB VRAM, 300 GB/s, 48 MB L2 cache) — verified via `nvcc -arch=sm_89` cross-compilation.
 - **Timing Methodology:** All kernel microbenchmarks use 100 warmup iterations followed by 1,000 timed `cudaEvent` iterations. End-to-end decode throughput (`tok/s`) and Time-to-First-Token (`TTFT`) are averaged over 3 independent trials.

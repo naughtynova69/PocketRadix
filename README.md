@@ -49,7 +49,7 @@
 
 ## Key Results
 
-All live GPU measurements below were collected on an **NVIDIA Tesla T4 (`sm_75`, 16 GB GDDR6, 300 GB/s peak HBM)** running `Qwen/Qwen2.5-Coder-7B-Instruct` (`4.514 GiB` `.q4steer` binary, group-wise asymmetric RTN with $\text{group\_size}=128$).
+All live GPU measurements below were collected on an **NVIDIA Tesla T4 (`sm_75`, 16 GB GDDR6, 300 GB/s peak HBM)** running `Qwen/Qwen2.5-Coder-7B-Instruct` (`4.514 GiB` `.q4steer` binary, group-wise asymmetric RTN with `group_size = 128`).
 
 | Research Question | Core Metric | Measured Result (`sm_75`) |
 | :--- | :--- | :--- |
@@ -144,7 +144,7 @@ Inside `engine/kernels/w4a16_gemv.cu`, each group of $G = 128$ asymmetric INT4 w
 
 | Configuration | Latency / Layer (µs) | 28-Layer Total (µs) | Relative / Overhead | Numerical Parity |
 | :--- | ---: | ---: | ---: | :--- |
-| **Fused $K=0$ (Unsteered)** | `6.328` | `177.19` | `1.00×` | CPU $\alpha=0$: $\text{bit\_diff} = 0$ |
+| **Fused $K=0$ (Unsteered)** | `6.328` | `177.19` | `1.00×` | CPU $\alpha=0$: `bit_diff = 0` |
 | **Fused $K=4$ + Telemetry** | `10.651` | `298.24` | `+4.323 µs`/L (**`2.39×`** vs. unfused) | GPU $\mathrm{err}_{\mathrm{norm}} \le 0.001936$, $\mathrm{err}_{\mathrm{tel}} = 0$ (`0` spills) |
 | **Unfused $K=4$ (2-Pass)** | `25.417` | `711.67` | `2.39×` slower | Two-pass FP32 reference |
 | **E2E Decode ($K=0$, 3 trials)** | — | — | `47.31 ± 0.22 tok/s` (`TTFT 310.3 ms`) | `100 / 100` greedy token parity |
@@ -191,7 +191,7 @@ Inside `engine/kernels/w4a16_gemv.cu`, each group of $G = 128$ asymmetric INT4 w
 | [`w4a16_gemv.cu`](engine/kernels/w4a16_gemv.cu) | `llm_iter_01` W4A16 decode GEMV (`47.31 ± 0.22 tok/s` on T4): 128-bit `uint4` weight & activation loads, 4 rows/warp, algebraic zero-point factoring, `__launch_bounds__(128)`. |
 | [`fused_subspace_steer_rmsnorm.cu`](engine/kernels/fused_subspace_steer_rmsnorm.cu) | Single-pass rank-$k$ ($k \le 4$) orthonormal steering, threshold gating, scalar telemetry ring buffer, and $\operatorname{RMSNorm}$ (`2.39×` vs. unfused 2-pass). |
 | [`rope_kv_cache.cu`](engine/kernels/rope_kv_cache.cu) | In-place Rotary Positional Embeddings ($\theta = 10^6$) and `FP16` KV-cache append. |
-| [`gqa_flash_decode.cu`](engine/kernels/gqa_flash_decode.cu) | Single-query Grouped-Query Attention ($28$ Q heads / $4$ KV heads, 7:1 GQA, $\text{head\_dim}=128$). |
+| [`gqa_flash_decode.cu`](engine/kernels/gqa_flash_decode.cu) | Single-query Grouped-Query Attention ($28$ Q heads / $4$ KV heads, 7:1 GQA, `head_dim = 128`). |
 | [`fused_swiglu.cu`](engine/kernels/fused_swiglu.cu) | Elementwise $\mathrm{SiLU}(u) \odot v$ over the $18{,}944$-dim MLP intermediate tensor. |
 | [`sample.cu`](engine/kernels/sample.cu) | Greedy $\arg\max$ (parity & evaluation) and `top-p` sampling. |
 
@@ -210,7 +210,7 @@ Inside `engine/kernels/w4a16_gemv.cu`, each group of $G = 128$ asymmetric INT4 w
 ── All sections & W4A16 sub-arrays (qweight uint32, scales FP16, zeros FP16) are 64-byte aligned ──
 ```
 
-- **Target Geometry (`Qwen2.5-Coder-7B-Instruct`):** $L=28$, $d=3584$, $28$ Q / $4$ KV heads, $\text{head\_dim}=128$, $\text{intermediate}=18944$, $\theta_{\text{RoPE}}=10^6$, $\epsilon=10^{-6}$, QKV biases enabled, $\text{vocab}=152064$, `.q4steer` size $= 4.514\,\text{GiB}$.
+- **Target Geometry (`Qwen2.5-Coder-7B-Instruct`):** $L=28$, $d=3584$, $28$ Q / $4$ KV heads, `head_dim = 128`, `intermediate = 18944`, $\theta_{\mathrm{RoPE}} = 10^6$, $\epsilon = 10^{-6}$, QKV biases enabled, `vocab = 152064`, `.q4steer` size $= 4.514\,\mathrm{GiB}$.
 
 </details>
 
