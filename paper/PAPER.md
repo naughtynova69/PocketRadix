@@ -44,7 +44,7 @@ To eliminate external runtime dependencies (no PyTorch, LibTorch, ONNX, cuBLAS, 
 In a standard Transformer block, the post-attention or post-MLP residual update computes:
 
 ```math
-h = x + \Delta x, \qquad \operatorname{RMSNorm}(h) = \frac{h}{\sqrt{\frac{1}{d}\|h\|_2^2 + \epsilon}} \odot \gamma
+h = x + \Delta x, \qquad \mathrm{RMSNorm}(h) = \frac{h}{\sqrt{\frac{1}{d}\|h\|_2^2 + \epsilon}} \odot \gamma
 ```
 
 When steering along $k \le 4$ behavioral axes $U_l = [u_1, \dots, u_k] \in \mathbb{R}^{d \times k}$, an unfused implementation must: (1) write $h$ to global memory, (2) read $h$ to compute projections $p_j = \langle h, u_j \rangle$, (3) write the steered state $h' = h + \sum_{j=1}^k c_j u_j$ to global memory, and (4) read $h'$ again to compute $\|h'\|_2^2$ and normalize.
@@ -78,7 +78,7 @@ c_j = +\alpha_j
 Finally, the kernel computes the inverse RMS scalar $s$ directly from the identity without a second global memory read of $h'$:
 
 ```math
-s = \operatorname{rsqrt}\!\left(\frac{\max\!\left(0,\; \|h\|_2^2 + \sum_{j=1}^k (2 c_j p_j + c_j^2)\right)}{d} + \epsilon\right)
+s = \mathrm{rsqrt}\!\left(\frac{\max\!\left(0,\; \|h\|_2^2 + \sum_{j=1}^k (2 c_j p_j + c_j^2)\right)}{d} + \epsilon\right)
 ```
 
 ```math

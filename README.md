@@ -94,7 +94,7 @@ h' = h + \sum_{j=1}^{k} c_j u_{\ell,j}, \qquad
 ```
 
 ```math
-\operatorname{RMSNorm}(h') = h' \cdot \operatorname{rsqrt}\!\left(\frac{\max\!\left(0,\; \|h'\|_2^2\right)}{d} + \epsilon\right) \odot \gamma
+\mathrm{RMSNorm}(h') = h' \cdot \mathrm{rsqrt}\!\left(\frac{\max\!\left(0,\; \|h'\|_2^2\right)}{d} + \epsilon\right) \odot \gamma
 ```
 
 ### W4A16 Algebraic Zero-Point Factoring
@@ -189,7 +189,7 @@ Inside `engine/kernels/w4a16_gemv.cu`, each group of $G = 128$ asymmetric INT4 w
 | Kernel | Role & Implementation Notes |
 | :--- | :--- |
 | [`w4a16_gemv.cu`](engine/kernels/w4a16_gemv.cu) | `llm_iter_01` W4A16 decode GEMV (`47.31 ± 0.22 tok/s` on T4): 128-bit `uint4` weight & activation loads, 4 rows/warp, algebraic zero-point factoring, `__launch_bounds__(128)`. |
-| [`fused_subspace_steer_rmsnorm.cu`](engine/kernels/fused_subspace_steer_rmsnorm.cu) | Single-pass rank-$k$ ($k \le 4$) orthonormal steering, threshold gating, scalar telemetry ring buffer, and $\operatorname{RMSNorm}$ (`2.39×` vs. unfused 2-pass). |
+| [`fused_subspace_steer_rmsnorm.cu`](engine/kernels/fused_subspace_steer_rmsnorm.cu) | Single-pass rank-$k$ ($k \le 4$) orthonormal steering, threshold gating, scalar telemetry ring buffer, and $\mathrm{RMSNorm}$ (`2.39×` vs. unfused 2-pass). |
 | [`rope_kv_cache.cu`](engine/kernels/rope_kv_cache.cu) | In-place Rotary Positional Embeddings ($\theta = 10^6$) and `FP16` KV-cache append. |
 | [`gqa_flash_decode.cu`](engine/kernels/gqa_flash_decode.cu) | Single-query Grouped-Query Attention ($28$ Q heads / $4$ KV heads, 7:1 GQA, `head_dim = 128`). |
 | [`fused_swiglu.cu`](engine/kernels/fused_swiglu.cu) | Elementwise $\mathrm{SiLU}(u) \odot v$ over the $18{,}944$-dim MLP intermediate tensor. |
