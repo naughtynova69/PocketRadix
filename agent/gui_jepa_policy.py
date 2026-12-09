@@ -1,14 +1,21 @@
 """
 PocketRadix Module B.2: Decoder-Free GUI-JEPA (arXiv:2610.36877) Latent Action Policy
-+ Evidence-Constrained Trace-Cache (arXiv:2610.31712).
++ Evidence-Constrained Trace-Cache (arXiv:2610.31712)
++ System-2 LLM Escalation & Trace-Cache Self-Distillation.
 
 Zero LLM tokens decoded for routine phone navigation (<20 ms/step on CPU).
+Ambiguous screens escalate to System-2 (OpenAI-compatible local LLM, PocketRadix C++17 CLI,
+or semantic fallback), ALWAYS gated by LiveUiMicroFSM, and auto-distilled into Trace-Cache.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
+import os
+import subprocess
 import time
+import urllib.request
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
@@ -25,9 +32,116 @@ class PolicyDecision:
     score: float
     margin: float
     latency_ms: float
-    source: str  # "TRACE_CACHE", "GUI_JEPA_ZERO_TOKEN", "BLOCKED_BY_FIREWALL", "ESCALATE_SYSTEM2"
+    source: str  # "TRACE_CACHE", "GUI_JEPA_ZERO_TOKEN", "SYSTEM2_RESOLVED", "BLOCKED_BY_FIREWALL"
     tokens_decoded: int = 0
     reason: str = "OK"
+
+
+SYNONYM_MAP: Dict[str, Tuple[str, ...]] = {
+    "wireless": ("wi-fi", "wifi", "connections", "network"),
+    "internet": ("wi-fi", "wifi", "connections", "network"),
+    "wifi": ("wi-fi", "connections", "wireless"),
+    "preferences": ("settings", "options", "config"),
+    "configure": ("settings", "options"),
+    "enable": ("toggle", "on", "turn"),
+    "turn": ("toggle", "on", "off"),
+    "activate": ("toggle", "on"),
+}
+
+
+class System2Reasoner:
+    """
+    System-2 escalation adapter for ambiguous screens where System-1 GUI-JEPA has low margin.
+    Supports:
+      1) Local OpenAI-compatible HTTP LLM server (e.g., q4steer_server / llama-server / vLLM)
+      2) Local compiled PocketRadix C++17 CLI (`pocketradix_cli --infer-action`)
+      3) Deterministic synonym-expanded semantic fallback (offline zero-dep)
+    """
+
+    def __init__(
+        self,
+        endpoint_url: Optional[str] = None,
+        engine_bin: Optional[str] = None,
+        model_name: str = "qwen2.5-3b-instruct",
+    ) -> None:
+        self.endpoint_url = endpoint_url
+        self.engine_bin = engine_bin
+        self.model_name = model_name
+
+    def select_node(self, goal: str, candidates: List[UiNode]) -> Tuple[UiNode, int, str]:
+        if not candidates:
+            raise ValueError("No clickable candidates for System-2")
+
+        # Mode 1: OpenAI-compatible HTTP LLM endpoint
+        if self.endpoint_url:
+            try:
+                cand_lines = "\n".join(f"{i}: {n.label}" for i, n in enumerate(candidates))
+                prompt = (
+                    f"Goal: {goal}\nClickable UI nodes:\n{cand_lines}\n"
+                    "Reply ONLY with JSON: {\"index\": <int>}."
+                )
+                body = json.dumps(
+                    {
+                        "model": self.model_name,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "max_tokens": 16,
+                        "temperature": 0.0,
+                    }
+                ).encode("utf-8")
+                req = urllib.request.Request(
+                    self.endpoint_url,
+                    data=body,
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=8) as r:
+                    resp = json.loads(r.read().decode("utf-8"))
+                content = resp["choices"][0]["message"]["content"]
+                parsed = json.loads(content[content.find("{") : content.rfind("}") + 1])
+                idx = int(parsed["index"])
+                if 0 <= idx < len(candidates):
+                    toks = int(resp.get("usage", {}).get("completion_tokens", 12))
+                    return candidates[idx], toks, "http_llm"
+            except Exception:
+                pass  # fall through cleanly to CLI or semantic fallback
+
+        # Mode 2: Local compiled PocketRadix C++17 CLI
+        if self.engine_bin and os.path.exists(self.engine_bin):
+            try:
+                pipe_str = "|".join(n.label for n in candidates)
+                proc = subprocess.run(
+                    [self.engine_bin, "--infer-action", goal, pipe_str],
+                    capture_output=True,
+                    text=True,
+                    timeout=5,
+                    check=True,
+                )
+                parsed = json.loads(proc.stdout.strip().splitlines()[-1])
+                idx = int(parsed.get("best_index", 0))
+                if 0 <= idx < len(candidates):
+                    return candidates[idx], 1, "pocketradix_cpp_cli"
+            except Exception:
+                pass
+
+        # Mode 3: Offline synonym-expanded System-2 semantic resolver
+        g_tokens = set(goal.lower().split())
+        expanded = set(g_tokens)
+        for t in g_tokens:
+            expanded.update(SYNONYM_MAP.get(t, ()))
+
+        best_node = candidates[0]
+        best_score = -1.0
+        for n in candidates:
+            lbl = n.label.lower()
+            l_tokens = set(lbl.split())
+            score = float(len(expanded & l_tokens)) * 2.0
+            for e in expanded:
+                if e in lbl:
+                    score += 1.0
+            if score > best_score:
+                best_score = score
+                best_node = n
+        return best_node, 1, "semantic_fallback"
 
 
 class GuiJepaLatentPolicy:
@@ -37,15 +151,32 @@ class GuiJepaLatentPolicy:
     all N clickable candidates in ONE batched matrix pass (0 tokens decoded).
     """
 
-    def __init__(self, dim: int = 256, confidence_threshold: float = 0.05) -> None:
+    def __init__(
+        self,
+        dim: int = 256,
+        confidence_threshold: float = 0.05,
+        system2: Optional[System2Reasoner] = None,
+    ) -> None:
         self.dim = dim
         self.confidence_threshold = confidence_threshold
+        self.system2 = system2 or System2Reasoner()
         rng = np.random.default_rng(2026)
-        # Action-conditioned latent transition predictor W_pred (lightweight orthogonalized)
         q, _ = np.linalg.qr(rng.standard_normal((dim, dim)).astype(np.float32))
         self.W_pred = q
+        self.neural_W1: Optional[np.ndarray] = None
+        self.neural_b1: Optional[np.ndarray] = None
+        self.neural_W2: Optional[np.ndarray] = None
         # Evidence-Constrained Trace-Cache: (goal_norm, pkg, prefix_hash) -> (action, node_label)
         self.trace_cache: Dict[Tuple[str, str, str], Tuple[str, str]] = {}
+
+    def load_neural_weights(self, npz_path: str) -> None:
+        """Load trained Contrastive GUI-JEPA projection weights exported from Kaggle/PyTorch."""
+        data = np.load(npz_path)
+        self.neural_W1 = data["W1"].astype(np.float32)
+        self.neural_b1 = data["b1"].astype(np.float32)
+        self.neural_W2 = data["W2"].astype(np.float32)
+        if "W_pred" in data:
+            self.W_pred = data["W_pred"].astype(np.float32)
 
     def _encode_text(self, text: str) -> np.ndarray:
         """Fast hashed word + char-3gram embedding into R^dim (zero external deps)."""
@@ -63,7 +194,12 @@ class GuiJepaLatentPolicy:
             sign = 1.0 if ((h >> 8) & 1) == 0 else -1.0
             vec[idx] += sign
         norm = float(np.linalg.norm(vec))
-        return vec / (norm + 1e-8)
+        vec = vec / (norm + 1e-8)
+        if self.neural_W1 is not None and self.neural_b1 is not None and self.neural_W2 is not None:
+            h1 = np.maximum(0.0, vec @ self.neural_W1 + self.neural_b1)
+            z = h1 @ self.neural_W2
+            return z / (float(np.linalg.norm(z)) + 1e-8)
+        return vec
 
     def record_verified_trace(self, goal: str, pkg: str, prefix_hash: str, action: str, node_label: str) -> None:
         self.trace_cache[(goal.lower().strip(), pkg, prefix_hash)] = (action, node_label.lower().strip())
@@ -100,17 +236,13 @@ class GuiJepaLatentPolicy:
         z_goal = self._encode_text(goal)
         z_goal_pred = self.W_pred @ z_goal
 
-        # Batch-encode all N candidate nodes into (N, dim) matrix
         cand_mat = np.stack(
             [self._encode_text(f"{n.label} {n.role.split('.')[-1]} {n.pkg}") for n in candidates],
             axis=0,
         )
-        # Single batched matrix-vector dot product (ZERO token decoding!)
-        # Combine direct semantic alignment + predicted latent transition alignment
         z_cand_pred = cand_mat @ self.W_pred.T
         scores = 0.7 * (cand_mat @ z_goal) + 0.3 * (z_cand_pred @ z_goal_pred)
 
-        # Rank candidates descending
         order = np.argsort(-scores)
         best_idx = int(order[0])
         best_node = candidates[best_idx]
@@ -118,13 +250,21 @@ class GuiJepaLatentPolicy:
         second_score = float(scores[order[1]]) if len(order) > 1 else 0.0
         margin = best_score - second_score
 
-        # 3) XGrammar-2 Micro-FSM + Anti-Injection Firewall Gate
+        # 3) System-2 Escalation + Anti-Injection Firewall + Trace-Cache Self-Distillation
+        if margin < self.confidence_threshold and best_score < 0.15:
+            s2_node, s2_tokens, s2_backend = self.system2.select_node(goal, candidates)
+            ok_s2, msg_s2 = fsm.validate_action("TAP", s2_node.node_id, biometric_approved=biometric_approved)
+            lat = (time.perf_counter() - t0) * 1000.0
+            if not ok_s2:
+                return PolicyDecision("BLOCKED", s2_node.node_id, s2_node.label, round(best_score, 4), round(margin, 4), round(lat, 3), "BLOCKED_BY_FIREWALL", s2_tokens, msg_s2)
+            # Auto-distill safe System-2 resolution into Trace-Cache for <1ms 0-token replay!
+            self.record_verified_trace(goal, pkg, prefix_hash, "TAP", s2_node.label)
+            return PolicyDecision("TAP", s2_node.node_id, s2_node.label, round(best_score, 4), round(margin, 4), round(lat, 3), "SYSTEM2_RESOLVED", s2_tokens, f"Resolved via {s2_backend} and distilled to Trace-Cache")
+
+        # 4) XGrammar-2 Micro-FSM + Anti-Injection Firewall Gate
         ok, msg = fsm.validate_action("TAP", best_node.node_id, biometric_approved=biometric_approved)
         lat = (time.perf_counter() - t0) * 1000.0
         if not ok:
             return PolicyDecision("BLOCKED", best_node.node_id, best_node.label, best_score, margin, round(lat, 3), "BLOCKED_BY_FIREWALL", 0, msg)
-
-        if margin < self.confidence_threshold and best_score < 0.15:
-            return PolicyDecision("ESCALATE", best_node.node_id, best_node.label, best_score, margin, round(lat, 3), "ESCALATE_SYSTEM2", 0, "Low JEPA margin -> escalate to Qwen4/Qwen3.5")
 
         return PolicyDecision("TAP", best_node.node_id, best_node.label, round(best_score, 4), round(margin, 4), round(lat, 3), "GUI_JEPA_ZERO_TOKEN", 0, "OK")

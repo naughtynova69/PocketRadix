@@ -20,7 +20,7 @@ from typing import Any, Dict
 
 from android_bridge import MOCK_SCREENS
 from dom_serializer import parse_android_xml, serialize_3band_canonical
-from gui_jepa_policy import GuiJepaLatentPolicy
+from gui_jepa_policy import GuiJepaLatentPolicy, System2Reasoner
 
 
 POLICY = GuiJepaLatentPolicy()
@@ -84,6 +84,7 @@ class PocketRadixHandler(BaseHTTPRequestHandler):
                 "tokens_decoded": dec.tokens_decoded,
                 "source": dec.source,
                 "prefix_hash_01": ser["prefix_hash_01"],
+                "trace_cache_size": len(POLICY.trace_cache),
                 "reason": dec.reason,
             },
         )
@@ -129,11 +130,18 @@ def run_self_test() -> None:
 
 
 def main() -> None:
+    global POLICY
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8787)
+    ap.add_argument("--system2-url", default=None)
+    ap.add_argument("--engine-bin", default=None)
     ap.add_argument("--self-test", action="store_true")
     args = ap.parse_args()
+
+    POLICY = GuiJepaLatentPolicy(
+        system2=System2Reasoner(endpoint_url=args.system2_url, engine_bin=args.engine_bin)
+    )
 
     if args.self_test:
         run_self_test()

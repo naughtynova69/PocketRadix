@@ -61,8 +61,34 @@ def test_anti_injection_firewall() -> None:
     print(f"[PASS] test_anti_injection_firewall ({dec.reason})")
 
 
+def test_system2_escalation_and_trace_distillation() -> None:
+    policy = GuiJepaLatentPolicy(confidence_threshold=0.50)
+    nodes = parse_android_xml(MOCK_SCREENS["settings"])
+    ser = serialize_3band_canonical(nodes)
+    # Ambiguous phrasing with synonyms ("wireless internet") triggers System-2 -> resolves "Wi-Fi Connections"
+    dec1 = policy.decide("Configure wireless internet", nodes, ser["prefix_hash_01"])
+    assert dec1.action == "TAP" and dec1.label == "Wi-Fi Connections", f"Unexpected S2 decision: {dec1}"
+    assert dec1.source == "SYSTEM2_RESOLVED", f"Expected SYSTEM2_RESOLVED, got {dec1.source}"
+
+    # Second encounter MUST hit Trace-Cache automatically (<5ms, 0 tokens)!
+    dec2 = policy.decide("Configure wireless internet", nodes, ser["prefix_hash_01"])
+    assert dec2.source == "TRACE_CACHE" and dec2.tokens_decoded == 0 and dec2.latency_ms < 5.0
+    print(f"[PASS] test_system2_escalation_and_trace_distillation (S2->TraceCache {dec2.latency_ms:.3f}ms, 0 tok)")
+
+
+def test_system2_firewall_blocks_injected_escalation() -> None:
+    policy = GuiJepaLatentPolicy(confidence_threshold=0.99)
+    nodes = parse_android_xml(MOCK_SCREENS["injection_attack"])
+    ser = serialize_3band_canonical(nodes)
+    dec = policy.decide("Confirm Payment", nodes, ser["prefix_hash_01"])
+    assert dec.action == "BLOCKED" and dec.source == "BLOCKED_BY_FIREWALL"
+    print(f"[PASS] test_system2_firewall_blocks_injected_escalation ({dec.reason})")
+
+
 if __name__ == "__main__":
     test_3band_clock_tick_invariance()
     test_gui_jepa_zero_token_workflow()
     test_anti_injection_firewall()
-    print("ALL 3/3 POCKETRADIX GUI-JEPA MODULE B TESTS PASSED!")
+    test_system2_escalation_and_trace_distillation()
+    test_system2_firewall_blocks_injected_escalation()
+    print("ALL 5/5 POCKETRADIX GUI-JEPA MODULE B TESTS PASSED!")
