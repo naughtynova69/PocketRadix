@@ -53,10 +53,24 @@ Built on top of the verified `Q4Steer` engine below, **PocketRadix** extends thi
 
 - **Research Monograph (5 Theorems, 8 Breakthroughs, C++20/NEON/Metal/Hexagon/Pallas Specs):** [docs/POCKETRADIX_BREAKTHROUGH_BLUEPRINT.md](docs/POCKETRADIX_BREAKTHROUGH_BLUEPRINT.md)
 - **175-Paper Literature Review:** [docs/LITERATURE_100_PAPERS.md](docs/LITERATURE_100_PAPERS.md) | **99-Source Intelligence Ledger:** [docs/SOURCES_50_PLUS_INTELLIGENCE.md](docs/SOURCES_50_PLUS_INTELLIGENCE.md)
-- **Formatted Submission Abstract (Times New Roman 12pt, 1.5 spacing, 211 words):** [docs/PocketRadix_Abstract_Submission.docx](docs/PocketRadix_Abstract_Submission.docx)
-- **Module A — Zero-Dependency C++17 Core (`engine/pocketradix/`):** `HotExpertPager` (`82.85%` VRAM hit @ 25% budget on `Qwen4-35B-A3B`), 4 KiB `SsdAsVramArena`, `UiDeltaRadixTree` (`2.38e-07` FP32 RoPE re-rotation + `0.0` cryptographic unlearning), and `RegLUT` 1.58-bit ternary GEMV (`g++ -O3 -std=c++17 engine/pocketradix/test_pocketradix.cpp -o test_pocketradix && ./test_pocketradix`).
-- **Module B — Decoder-Free `GUI-JEPA` Phone-Use Agent (`agent/`):** 3-band stability-sorted Android Accessibility DOM serializer, `1.98 ms/step` zero-token latent policy, `0.012 ms` Trace-Cache replay, XGrammar-2 anti-injection firewall, and ADB/Shizuku bridge (`uv run python agent/android_bridge.py --mock`).
+- **Formatted Submission Abstract (Times New Roman 12pt, 1.5 spacing, 200–250 words):** [docs/PocketRadix_Abstract_Submission.docx](docs/PocketRadix_Abstract_Submission.docx) (built via [prep/build_abstract_docx.py](prep/build_abstract_docx.py))
+- **Module A — Zero-Dependency C++17 End-to-End Engine (`engine/pocketradix/`):** `.pkrdx` binary format, `Gated DeltaNet` constant-state linear attention, `Full GQA` + 4-bit `FWHT-KQV`, `HotExpertPager` + 4 KiB `SsdAsVramArena` cold-expert streaming (bit-exact with all-in-RAM), `UiDeltaRadixTree` (`2.38e-07` FP32 RoPE re-rotation + `0.0` cryptographic unlearning), `RegLUT` 1.58-bit ternary GEMV, and `XGrammar-2` constrained masking (`test_pocketradix` 5/5 + `test_pocketradix_engine` 6/6 PASS).
+- **Module B — Decoder-Free `GUI-JEPA` Phone-Use Agent (`agent/`):** 3-band stability-sorted Android Accessibility DOM serializer, zero-token latent policy, System-2 escalation with automatic Trace-Cache self-distillation, XGrammar-2 anti-injection firewall, and ADB/Shizuku bridge (`test_phone_agent.py` 5/5 PASS).
 - **Simulation Suite & 300-DPI Figures:** [benchmarks/simulate_pocketradix.py](benchmarks/simulate_pocketradix.py) &rarr; [results/pocketradix_sim_results.json](results/pocketradix_sim_results.json) (`results/figures/pocketradix_fig1..4.png`).
+
+### Empirical Validation on Real Pretrained LLMs (Kaggle 2× Tesla T4)
+
+All measurements below were executed live on **2× NVIDIA Tesla T4 (`14.56 GiB` VRAM each)** via [notebooks/pocketradix_qwen_validation.ipynb](notebooks/pocketradix_qwen_validation.ipynb) and archived verbatim in [results/kaggle_real_validation.json](results/kaggle_real_validation.json). Analytical mobile RAM projections (`705.4 MB` 1.5B ternary @ 32K ctx) and synthetic device rooflines are tracked separately in `results/pocketradix_sim_results.json`.
+
+| Experiment | Pretrained Model / Target | Key Measured Result (Real T4 Hardware) |
+| :--- | :--- | :--- |
+| **Native C++17 Build** | `engine/pocketradix/` (`g++ -O3 -std=c++17`) | **`5/5` Module A + `6/6` Engine PASS**; `64×4KiB` SSD-as-VRAM = **`0.66 ms`**; `512×1024` RegLUT = **`0.224 ms`**; Hybrid DeltaNet+GQA+MoE = **`0.072 ms/tok`** |
+| **R1: Theorem 2 (`FWHT-KQV`)** | `Qwen/Qwen2.5-3B-Instruct` | Softmax KL = **`0.40368`** vs. `Uniform INT4` `1.03020` (**`2.55×`** lower) & `Symmetric QKQV` `1.80953` (**`4.48×`** lower); NIAH exact passkey = **`7/8`** (FP16: `8/8`) |
+| **R2: `Bellows-KQV` SVD** | `Qwen/Qwen2.5-3B-Instruct` (36 layers) | Mean adjacent-layer hidden cosine = **`0.9099`**; training-free 4-layer SVD cosine = **`0.9692`** (4×), **`0.9284`** (8×), **`0.8875`** (13.7×) |
+| **R3: 2-Layer Lookahead KV** | `Qwen/Qwen2.5-3B-Instruct` ($h_{\ell-2} \to q_\ell$) | Held-out query cosine = **`0.9973`**; real **Top-10% / Top-20% KV-block attention-mass recall = `85.77%` / `93.46%`** |
+| **R4: UI-Delta + RoPE + TTFT** | `Qwen/Qwen2.5-3B-Instruct` (15-step Android DOM) | Token prefix reuse: `1.53%` (raw XML) &rarr; **`93.78%`** (3-Band); FP32 RoPE err = **`4.77e-07`**; T4 `cudaEvent` prefill: `238.56 ms` &rarr; **`59.02 ms`** (**`4.04×`** speedup) |
+| **R5: 6.9B MoE Hot-Expert** | `allenai/OLMoE-1B-7B-0125-Instruct` (`67,584` routes) | Empirical Zipf $\alpha = 1.051$; held-out VRAM hit = **`51.98%`** @15%, **`66.54%`** @25% (`0.98 GB` W4A16 / `0.48 GB` 1.58-bit), **`76.41%`** @35%, **`87.51%`** @50%; 2-layer expert prefetch recall = **`76.56%`** (Top-8) / **`93.11%`** (Top-16) |
+| **R6: Neural `GUI-JEPA`** | `197,120`-param Contrastive Policy (60 unseen screens) | Held-out Top-1 accuracy = **`100.0%`**, **`0` tokens decoded**, **`0.495 ms/step`** (T4 GPU) / **`0.849 ms/step`** (CPU) |
 
 ---
 
