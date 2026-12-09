@@ -1,0 +1,75 @@
+{
+  "gpu": {
+    "cuda_available": true,
+    "num_gpus": 2,
+    "name": "Tesla T4",
+    "vram_gb": 14.56
+  },
+  "cpp17_native": {
+    "module_a_pass": true,
+    "engine_pass": true,
+    "cli_summary": [
+      "[BENCH-MOE] Qwen4-35B-A3B Hot-Expert VRAM Hit @25% budget = 82.8525% | 64x4KiB SSD-as-VRAM round-trip = 0.660629 ms",
+      "[BENCH-REGLUT] 512x1024 1.58-bit GEMV latency = 0.224082 ms | max_abs_err = 6.86646e-05",
+      "[BENCH-ENGINE] Hybrid DeltaNet+GQA+MoE (1.58-bit RegLUT + FWHT-KQV4) = 0.0718076 ms/tok (13926.1 tok/s)"
+    ]
+  },
+  "R1_fwht_kqv": {
+    "model": "Qwen/Qwen2.5-3B-Instruct",
+    "mean_kl_uniform_int4": 1.0302,
+    "mean_kl_symmetric_qkqv": 1.80953,
+    "mean_kl_pocketradix_fwht_kqv": 0.40368,
+    "fwht_vs_qkqv_kl_reduction_x": 4.48,
+    "niah_fp16_exact_match": "8/8",
+    "niah_fwht_kqv4_exact_match": "7/8"
+  },
+  "R2_bellows_kqv": {
+    "mean_adjacent_layer_hidden_cos": 0.9099,
+    "min_adjacent_layer_hidden_cos": 0.438,
+    "svd_compression_cosine": {
+      "4.0x_rank128_cos": 0.9692,
+      "8.0x_rank64_cos": 0.9284,
+      "13.7x_rank37_cos": 0.8875
+    }
+  },
+  "R3_lookahead_kv": {
+    "heldout_query_cosine": 0.9973,
+    "top10pct_kv_attention_mass_recall": 0.8577,
+    "top20pct_kv_attention_mass_recall": 0.9346
+  },
+  "R4_uidelta_ttft": {
+    "naive_xml_prefix_reuse_pct": 1.53,
+    "pocketradix_3band_prefix_reuse_pct": 93.78,
+    "rope_rerotate_max_abs_err": 4.76837158203125e-07,
+    "t4_full_prefill_ms": 238.56,
+    "t4_uidelta_suffix_ms": 59.02,
+    "t4_measured_ttft_speedup_x": 4.04
+  },
+  "R5_olmoe_hot_expert": {
+    "model": "allenai/OLMoE-1B-7B-0125-Instruct",
+    "total_eval_routes": 67584,
+    "empirical_zipf_alpha": 1.051,
+    "hot_expert_vram_hit_rates": {
+      "15pct_budget_hit_pct": 51.98,
+      "25pct_budget_hit_pct": 66.54,
+      "35pct_budget_hit_pct": 76.41,
+      "50pct_budget_hit_pct": 87.51
+    },
+    "lookahead_2layer_top8_expert_recall_pct": 76.56,
+    "lookahead_2layer_top16_expert_recall_pct": 93.11,
+    "memory_footprint_gb": {
+      "fp16_full": 13.84,
+      "w4a16_full": 3.5,
+      "w4a16_25pct_hot_vram": 0.98,
+      "ternary_25pct_hot_ram": 0.48
+    }
+  },
+  "R6_neural_gui_jepa": {
+    "params": 197120,
+    "heldout_top1_acc_pct": 100.0,
+    "heldout_top3_acc_pct": 100.0,
+    "tokens_decoded": 0,
+    "gpu_step_latency_ms": 0.495,
+    "cpu_step_latency_ms": 0.849
+  }
+}
