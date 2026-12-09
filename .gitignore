@@ -4,6 +4,7 @@ engine/bin/
 *.o
 *.so
 *.a
+*.exe
 *.ptx
 *.cubin
 
@@ -28,6 +29,7 @@ results/*
 !results/figures/
 !results/figures/*.png
 !results/systems_bench_sm75.json
+!results/pocketradix_sim_results.json
 outputs/
 *.jsonl
 

@@ -1,7 +1,7 @@
 [project]
-name = "subspace-fused-quantized-inference"
-version = "0.1.0"
-description = "Subspace-Fused Quantized Inference: Zero-Overhead Multi-Axis Alignment Control, Quantization-Drift Mitigation, and Verified Autonomous Kernel Synthesis for Local LLMs"
+name = "pocketradix"
+version = "0.2.0"
+description = "PocketRadix & RetroFlashKV: Unified Tiered-Memory Inference, Subspace-Fused Alignment Control, and Decoder-Free Mobile-to-TPU Agent Execution"
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=1.26.0",
